@@ -1,0 +1,109 @@
+{
+  "title": "Binnacle",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Set up Binnacle",
+        "description": "Select one GPS source per consenting household member. Binnacle saves trips locally. Home Assistant users with access can see location and history. You can add sensors and places later in Configure.",
+        "data": {
+          "members": "People and GPS trackers"
+        }
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Binnacle is already set up. Use Configure to manage the household."
+    },
+    "error": {
+      "empty": "Choose at least one source."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Manage Binnacle",
+        "menu_options": {
+          "members": "Household members",
+          "choose_member": "Member names and sensors",
+          "places": "Custom places",
+          "tracking": "Tracking and history",
+          "maps": "Map and address lookup"
+        }
+      },
+      "members": {
+        "title": "Household members",
+        "description": "Choose one GPS source for each consenting member. Removing a member also removes their Binnacle history.",
+        "data": {
+          "members": "People and GPS trackers"
+        }
+      },
+      "confirm": {
+        "title": "Delete member history?",
+        "description": "Saving permanently deletes the Binnacle trips and tracking state for {names}. Cancel to keep them."
+      },
+      "choose_member": {
+        "title": "Choose a member",
+        "data": {
+          "member": "Member"
+        }
+      },
+      "profile": {
+        "title": "Member details",
+        "description": "All fields are optional for {member}. Choose independent source sensors. Leave fields empty to unlink them.",
+        "data": {
+          "name": "Display name",
+          "battery": "Battery level (%)",
+          "charging": "Charging or battery state",
+          "activity": "Physical activity",
+          "address": "Geocoded address"
+        }
+      },
+      "places": {
+        "title": "Manage custom places",
+        "description": "Home Assistant zones are included automatically.",
+        "data": {
+          "place": "Add or edit a place"
+        }
+      },
+      "place": {
+        "title": "Place details",
+        "description": "Set the centre and a radius from 10 m to 50 km. In overlaps, the smallest matching place takes priority.",
+        "data": {
+          "name": "Place name",
+          "location": "Location and radius",
+          "remove": "Delete this place"
+        }
+      },
+      "tracking": {
+        "title": "Tracking and history",
+        "description": "Changes apply to all members. Shortening retention deletes older trips when saved.",
+        "data": {
+          "departure": "Confirm departure after",
+          "arrival": "Confirm arrival at a place after",
+          "stop": "Confirm an unnamed stop after",
+          "jitter": "Zone exit buffer",
+          "accuracy": "Reject fixes less accurate than",
+          "gap": "End trip after signal loss",
+          "battery_low": "Low battery threshold",
+          "retention": "Keep trip history for"
+        }
+      },
+      "maps": {
+        "title": "Map and address lookup",
+        "description": "Offline mode makes no tile requests. Public tiles reveal the viewed area and your IP to OpenStreetMap. For private streets use your own XYZ tiles. An optional self-hosted Nominatim server receives approximate stop coordinates. Leave blank to disable.",
+        "data": {
+          "tiles": "Map layer",
+          "url": "Custom XYZ URL template",
+          "credit": "Custom tile attribution",
+          "geocoder": "Self-hosted Nominatim base URL"
+        }
+      }
+    },
+    "error": {
+      "empty": "Choose at least one source.",
+      "invalid_place": "Enter a name of up to 80 characters and a valid location with a radius of 10–50,000 m.",
+      "timing": "Departure must be shorter than both arrival and stop times. Signal loss must be longer than both.",
+      "tiles": "Enter a relative or HTTP(S) XYZ URL with x, y and z placeholders in braces.",
+      "geocoder": "Enter the HTTP(S) base URL of your own Nominatim server without a query or credentials."
+    }
+  }
+}

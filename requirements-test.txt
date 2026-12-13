@@ -1,0 +1,5 @@
+homeassistant==2025.9.4
+home-assistant-frontend==20250903.5
+aiosqlite==0.21.0
+pycares<5
+pytest>=8,<10
