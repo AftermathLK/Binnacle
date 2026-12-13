@@ -91,6 +91,11 @@ article{padding:23px 25px;border-top:1px solid var(--line)}
 .metrics div{display:grid;gap:3px}
 .metrics div+div{padding-left:20px;border-left:1px solid var(--line)}
 article> .metrics{margin:22px 0}
+.trip-heading,.exports{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.trip-heading{justify-content:space-between}
+.exports button{color:var(--accent);font-size:13px;padding:9px 12px}
+.exports .ic{width:17px;height:17px}
+section:has(.trip-heading){overflow-y:auto}
 .player{border-top:1px solid var(--line);padding-top:15px;gap:14px;flex-wrap:wrap}
 .player input{flex:auto;min-width:80px}
 .player output{min-width:118px;font-size:13px;font-weight:550}
@@ -135,6 +140,8 @@ dialog p{margin:14px 0;color:var(--dim)}
   .detail{gap:13px}.actions{margin-top:14px}
   .actions button{padding:9px 12px;flex:auto}
   .actions small{margin-left:0}
+  .exports{width:100%;gap:6px}
+  .exports button{flex:1 1 auto;padding:9px 6px}
   .player{gap:9px}.player input{order:2;min-width:100%}
   .roster{gap:2px}
   .member{padding:12px}

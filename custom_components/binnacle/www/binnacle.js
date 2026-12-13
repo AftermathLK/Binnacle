@@ -1,9 +1,11 @@
+import { downloadTrip } from "./export.js";
 import { Chart, esc } from "./map.js";
 import { style } from "./style.js";
 
 const colors = ["#087e78", "#7151ba", "#be592c", "#3173ba", "#b54977", "#598133"];
 const paths = {
   fit: "M4 9V4H9 M15 4H20V9 M20 15V20H15 M9 20H4V15 M9 12A3 3 0 1 0 15 12A3 3 0 1 0 9 12",
+  download: "M12 3V15 M7 10L12 15L17 10 M4 15V20H20V15",
   plus: "M5 12H19 M12 5V19",
   minus: "M5 12H19",
   live: "M4 11L20 4L13 20L11 13Z",
@@ -218,6 +220,11 @@ class Binnacle extends HTMLElement {
     if (trip && !this.reading && (this.route.at(-1)?.[0] || 0) < trip.last) this.loadRoute();
   }
   async loadRoute() {
+    if (this.reading) return;
+    if (this.routeError) {
+      this.route = [];
+      this.index = 0;
+    }
     const token = this.generation,
       id = this.trip.id;
     this.reading = true;
@@ -233,7 +240,11 @@ class Binnacle extends HTMLElement {
         this.route.push(...page);
         if (page.length < 2000) break;
       }
-      this.routeError = false;
+      // A trip can expire while we are loading its pages. Never offer a partial archive.
+      this.routeError =
+        this.historyMode &&
+        this.route.length > 0 &&
+        (this.route[0][0] !== this.trip.start || this.route.at(-1)[0] !== this.trip.last);
     } catch {
       if (token === this.generation) this.routeError = true;
     } finally {
@@ -374,6 +385,12 @@ class Binnacle extends HTMLElement {
         ${this.listError ? '<button data-do="retry">Retry history</button>' : this.loading ? "<p>Loading trips…</p>" : this.hasMore ? '<button data-do="more">Older trips</button>' : ""}`;
   }
 
+  get canExport() {
+    return (
+      this.historyMode && this.trip && !this.reading && !this.routeError && this.route.length > 0
+    );
+  }
+
   playback() {
     const t = this.trip;
     if (!t)
@@ -382,7 +399,17 @@ class Binnacle extends HTMLElement {
         : this.listError
           ? empty("History unavailable", "Retry from the list.")
           : empty("No trips yet", "Completed journeys for this member will appear here.");
-    return `<h2>${esc(t.origin)} → ${esc(t.destination || "Interrupted")}</h2>
+    return `<div class="trip-heading">
+      <h2>${esc(t.origin)} → ${esc(t.destination || "Interrupted")}</h2>
+      ${
+        this.canExport
+          ? `<div class="exports" role="group" aria-label="Download trip">
+        <button data-do="export" data-format="gpx">${icon("download")}Export GPX</button>
+        <button data-do="export" data-format="geojson">${icon("download")}Export GeoJSON</button>
+      </div>`
+          : ""
+      }
+      </div>
       ${metrics([
         ["Distance", distance(t.distance, this.mi)],
         ["Duration", duration(t.duration)],
@@ -467,7 +494,13 @@ class Binnacle extends HTMLElement {
     } else if (op === "more") this.loadTrips(true);
     else if (op === "route") this.loadRoute();
     else if (op === "play") this.play();
-    else if (["pause", "check_in", "sos"].includes(op)) {
+    else if (op === "export" && this.canExport) {
+      try {
+        downloadTrip(this.trip, this.route, button.dataset.format);
+      } catch {
+        this.toast("Could not download the trip. Try opening Binnacle in a browser.");
+      }
+    } else if (["pause", "check_in", "sos"].includes(op)) {
       const m = this.member,
         id = m.actions[op];
       if (!id) return;

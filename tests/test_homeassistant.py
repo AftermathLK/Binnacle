@@ -4,11 +4,12 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry
+
 from custom_components.binnacle import binary_sensor, button, sensor, switch
 from custom_components.binnacle.config_flow import BinnacleFlow, BinnacleOptions
 from custom_components.binnacle.coordinator import Household
-from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import entity_registry
 
 
 def household(tmp_path):

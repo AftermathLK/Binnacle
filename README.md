@@ -29,9 +29,18 @@ Copy [custom_components/binnacle](custom_components/binnacle) into your configur
 
 Select a person or map pin to focus, then **Everyone** to zoom back out. Drag to pan, pinch to zoom, or use the map controls. Tap **Trips**, choose a member and select a trip. Press play or drag the timeline to inspect individual samples. Units follow Home Assistant's distance system. Dates and times use the viewing device’s local time.
 
-![Trip playback and speed summary using simulated locations](docs/trips.png)
+![Trip playback, speed summary and export buttons using simulated locations](docs/trips.png)
 
 *Screenshots use fictional members and simulated GPS samples.*
+
+## Export a trip
+
+Open **Trips** in the sidebar or dashboard card, select a member and choose a saved journey. Once the full route has loaded, select **Export GPX** or **Export GeoJSON**. The browser downloads the entire recorded route, regardless of the playback position. If an in-app browser blocks downloads, open Home Assistant in a regular browser.
+
+- **GPX 1.1** stores a track with UTC timestamps, per-point speed in the Garmin TrackPointExtension v2 format, and a Binnacle trip summary. Some viewers ignore extension fields.
+- **GeoJSON** stores a FeatureCollection with a route in longitude, latitude order. The `coordTimes` and `speeds_mps` arrays match the coordinates by index. The feature properties include the start and end times, places, distance, duration, average and maximum speeds, and the reason tracking ended.
+
+Both formats use metres, seconds and metres per second. Interrupted trips contain only the recorded portion. Export uses the playback data already on your device and makes no additional network requests. **Downloads contain precise locations and times.** Save them securely before history expires. Removing a trip from Home Assistant does not delete downloaded copies.
 
 ## Map and address options
 
@@ -98,7 +107,7 @@ python -m pip install -r requirements-test.txt
 python -m pytest -q
 ```
 
-The tests exercise Core state updates and events, configuration schemas, registration and unload, SQLite rollback and restart, filtering, trip boundaries and permission checks. The browser smoke test uses synthetic data and a temporary loopback server. With Node.js, `playwright-core` and a local Chromium executable available, set `CHROMIUM_PATH` and run `node tests/ui.mjs`. It saves preview screenshots in the current directory.
+The tests exercise Core state updates and events, configuration schemas, registration and unload, SQLite rollback and restart, filtering, trip boundaries and permission checks. The browser smoke test uses synthetic data and a temporary loopback server. It downloads both export formats, compares all 2,001 samples across pages and checks recovery from an incomplete route. With Node.js, `playwright-core` and a local Chromium executable available, set `CHROMIUM_PATH` and run `node tests/ui.mjs`. It saves preview screenshots in the current directory.
 
 Report problems in [GitHub Issues](https://github.com/AftermathLK/Binnacle/issues). Remove coordinates, addresses, names and identifiers from any examples before posting.
 

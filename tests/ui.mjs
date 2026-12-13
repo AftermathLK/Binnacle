@@ -10,7 +10,7 @@ const server = createServer(async (req, res) => {
     res.end(
       '<meta name="viewport" content="width=device-width"><style>body{margin:0;height:100dvh}</style><binnacle-panel></binnacle-panel><script type="module" src="/binnacle.js"></script>',
     );
-  } else if (["/binnacle.js", "/style.js", "/map.js"].includes(req.url)) {
+  } else if (["/binnacle.js", "/style.js", "/map.js", "/export.js"].includes(req.url)) {
     res.setHeader("Content-Type", "application/javascript");
     res.end(
       await readFile(new URL("../custom_components/binnacle/www" + req.url, import.meta.url)),
@@ -19,6 +19,129 @@ const server = createServer(async (req, res) => {
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 const url = "http://127.0.0.1:" + server.address().port;
+async function download(page, format) {
+  const [file] = await Promise.all([
+    page.waitForEvent("download"),
+    page.locator(`[data-format="${format}"]`).click(),
+  ]);
+  assert.match(file.suggestedFilename(), /^binnacle-[\dTZ.-]+\.(gpx|geojson)$/);
+  assert.ok(file.suggestedFilename().endsWith("." + format));
+  return readFile(await file.path(), "utf8");
+}
+
+async function testExports(page) {
+  // A missing last page must never leave a truncated trip ready for download.
+  const start = 1704067200.123456;
+  const origin = 'Café & <Park> "North"';
+  await page.evaluate(
+    ({ start, origin }) => {
+      const points = Array.from({ length: 2001 }, (_, i) => [
+        start + i,
+        i === 0 ? -1e-7 : i / 100000,
+        10 + i / 100000,
+        (i % 9) * 0.5,
+      ]);
+      const summary = {
+        id: "archive",
+        start,
+        last: start + 2000,
+        origin,
+        destination: null,
+        duration: 2000,
+        distance: 4000,
+        average: 2,
+        maximum: 4,
+        reason: "gap",
+        heading_home: false,
+      };
+      window.requests = [];
+      window.hassMock.callWS = async ({ type, member, trip, cursor }) => {
+        window.requests.push({ type, member, cursor });
+        if (!trip) return [summary];
+        if (cursor === 0) return points.slice(0, 2000);
+        if (window.requests.length === 3) return [];
+        return new Promise((resolve) => {
+          window.finishRoute = () => resolve(points.slice(2000));
+        });
+      };
+    },
+    { start, origin },
+  );
+  await page.locator('[data-do="trips"]').click();
+  await page.locator('[data-do="route"]').waitFor();
+  const actions = page.locator('[data-do="export"]');
+  assert.equal(await actions.count(), 0);
+  await page.locator('[data-do="route"]').click();
+  await page.waitForFunction(() => !!window.finishRoute);
+  assert.equal(await actions.count(), 0);
+  await page.evaluate(() => window.finishRoute());
+  await actions.first().waitFor();
+  assert.equal(await actions.count(), 2);
+
+  const json = JSON.parse(await download(page, "geojson"));
+  assert.equal(json.type, "FeatureCollection");
+  const [{ geometry, properties }] = json.features;
+  assert.equal(geometry.type, "LineString");
+  assert.equal(geometry.coordinates.length, 2001);
+  assert.deepEqual(geometry.coordinates[0], [10, -1e-7]);
+  assert.deepEqual(geometry.coordinates.at(-1), [10.02, 0.02]);
+  assert.equal(properties.coordTimes.length, 2001);
+  assert.equal(properties.coordTimes[0], "2024-01-01T00:00:00.123456Z");
+  assert.equal(properties.coordTimes.at(-1), "2024-01-01T00:33:20.123456Z");
+  assert.equal(properties.speeds_mps.length, 2001);
+  assert.equal(properties.speeds_mps.at(-1), 1);
+  assert.equal(properties.origin, origin);
+  assert.equal(properties.end_reason, "gap");
+  assert.equal(properties.distance_m, 4000);
+  assert.equal(properties.duration_s, 2000);
+  assert.equal(properties.average_speed_mps, 2);
+  assert.equal(properties.max_speed_mps, 4);
+
+  const gpx = await download(page, "gpx");
+  const parsed = await page.evaluate((text) => {
+    const doc = new DOMParser().parseFromString(text, "application/xml");
+    const track = doc.querySelectorAll("trkpt");
+    const speeds = doc.getElementsByTagNameNS(
+      "http://www.garmin.com/xmlschemas/TrackPointExtension/v2",
+      "speed",
+    );
+    const summary = doc.getElementsByTagNameNS(
+      "https://github.com/AftermathLK/Binnacle/gpx/1",
+      "summary",
+    )[0];
+    return {
+      error: doc.querySelector("parsererror")?.textContent,
+      version: doc.documentElement.getAttribute("version"),
+      summary:
+        summary &&
+        Object.fromEntries(Array.from(summary.children, (e) => [e.localName, e.textContent])),
+      lat: track[0]?.getAttribute("lat"),
+      samples: Array.from(track, (p, i) => [
+        [Number(p.getAttribute("lon")), Number(p.getAttribute("lat"))],
+        p.querySelector("time").textContent,
+        Number(speeds[i]?.textContent),
+      ]),
+    };
+  }, gpx);
+  assert.equal(parsed.error, undefined);
+  assert.equal(parsed.version, "1.1");
+  assert.equal(parsed.summary.origin, origin);
+  assert.equal(parsed.summary.distance_m, "4000");
+  assert.equal(parsed.summary.heading_home, "false");
+  assert.equal(parsed.lat, "-0.0000001");
+  assert.deepEqual(
+    parsed.samples,
+    geometry.coordinates.map((p, i) => [p, properties.coordTimes[i], properties.speeds_mps[i]]),
+  );
+  // Export is local and must not add another API request.
+  const requests = await page.evaluate(() => window.requests);
+  assert.deepEqual(
+    requests.map((r) => r.cursor),
+    [undefined, 0, start + 1999, 0, start + 1999],
+  );
+  assert.ok(requests.every((r) => r.type === "binnacle/history" && r.member === "person.maya"));
+}
+
 let browser;
 try {
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, headless: true });
@@ -149,6 +272,7 @@ try {
   });
   const get = (s) => page.locator(s);
   await get(".pin").first().waitFor();
+  assert.equal(await get('[data-do="export"]').count(), 0);
   assert.equal(await get(".pin").count(), 4);
   await page.screenshot({ path: "live.png" });
   await get('[data-do="check_in"]').click();
@@ -177,6 +301,11 @@ try {
   );
   await get("input").fill("31");
   await page.screenshot({ path: "trips.png" });
+  const saved = JSON.parse(await download(page, "geojson")).features[0].properties;
+  assert.equal(saved.destination, "Home");
+  assert.equal(saved.end_reason, "arrival");
+  assert.equal(saved.coordTimes.length, 60);
+  assert.equal(await get("input").inputValue(), "31");
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: "mobile-trips.png", fullPage: true });
   await get('[data-do="live"]').click();
@@ -213,10 +342,12 @@ try {
       .then((s) => s.includes("Tracking paused")),
   );
   await page.screenshot({ path: "card.png" });
+  await page.evaluate(() => window.emit(window.fixture));
+  await testExports(page);
   assert.deepEqual(errors, []);
   assert.deepEqual(external, []);
   console.log(
-    "Panel, card, map, actions, playback, escaping, privacy and offline requests passed.",
+    "Panel, card, map, actions, playback, GPX and GeoJSON downloads, escaping, privacy and offline requests passed.",
   );
 } finally {
   await browser?.close();

@@ -4,9 +4,10 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+from homeassistant.components import frontend
+
 from custom_components import binnacle
 from custom_components.binnacle import websocket
-from homeassistant.components import frontend
 
 from .test_homeassistant import household
 

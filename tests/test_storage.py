@@ -4,7 +4,8 @@ import asyncio
 import sqlite3
 
 import pytest
-from custom_components.binnacle.engine import Change, Track
+
+from custom_components.binnacle.engine import Change, Track, Trip
 from custom_components.binnacle.storage import Store
 
 from .test_engine import PLACES, fix
@@ -42,6 +43,30 @@ def test_atomic_restart_history_paging_and_expiry(tmp_path):
             assert (await store.load())["a"].place.name == "Work"
             await store.prune(1300, set())
             assert not await store.load()
+        finally:
+            await store.close()
+
+    asyncio.run(run())
+
+
+def test_playback_pages_preserve_complete_export_data(tmp_path):
+    """The export consumes all playback pages without an unbounded database query."""
+
+    async def run():
+        store = Store(tmp_path / "export.db")
+        await store.open()
+        try:
+            start = 1704067200.123456
+            rows = [(start + i, i / 100000, 10 + i / 100000, i % 9 * 0.5) for i in range(2001)]
+            trip = Trip("archive", "Park", start, rows[-1][0], reason="gap")
+            await store.save("a", Track(), Change(trip, rows))
+            [summary] = await store.history("a", start + 3000)
+            first = await store.route("a", summary["id"])
+            assert len(first) == 2000
+            second = await store.route("a", summary["id"], after=first[-1][0])
+            assert first + second == rows
+            assert (first[0][0], second[-1][0]) == (summary["start"], summary["last"])
+            assert not await store.route("b", trip.id, after=first[-1][0])
         finally:
             await store.close()
 

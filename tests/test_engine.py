@@ -4,6 +4,7 @@ import math
 from dataclasses import asdict
 
 import pytest
+
 from custom_components.binnacle.const import DEFAULTS
 from custom_components.binnacle.engine import Change, Fix, Place, Track, distance, movement, resolve
 
