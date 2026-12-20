@@ -33,6 +33,20 @@ Select a person or map pin to focus, then **Everyone** to zoom back out. Drag to
 
 *Screenshots use fictional members and simulated GPS samples.*
 
+## Label a place
+
+Select a member in **Live** or open a completed arrival in **Trips**. For an unnamed stop, choose **Label place**, enter a name like **Work**, adjust the radius and select **Save place**. The default radius is 60 metres. Home Assistant administrators who can control the member source can save places. Edit or remove them under **Configure → Custom places**.
+
+- **Shared names.** A place is visible to the household. Matching unnamed stops in trip history pick up the name, and future confirmed arrivals use it in automations. Saving a label does not fire an arrival event or create a Home Assistant zone.
+- **Nearby names.** A suggestion like **Near McDonald’s** is an estimate. GPS alone cannot tell which business someone entered. Binnacle looks for a nearby saved place, a point of interest from a linked [Companion geocoded location sensor](https://companion.home-assistant.io/docs/core/sensors/#geocoded-location-sensor), or an optional lookup on your own server. Without a name source, you can still label the stop yourself.
+- **Frequent stops.** After one member arrives within 60 metres of an unnamed stop on at least three different days in the past 30 days, Binnacle suggests labeling it. Days use Home Assistant’s time zone. Only retained, completed arrivals count. Repeated pings, interrupted trips and reported GPS errors over 60 metres do not count. Binnacle never guesses that a place is work or school. Turn this feature off under **Configure → Map and address lookup**.
+
+## Delete a trip
+
+Open **Trips**, select a saved journey, then choose **Delete trip** and confirm the member, time and route. This permanently removes that journey and its GPS samples from Binnacle and updates frequent-stop counts. Active trips cannot be deleted. The action requires read access to the member and linked sensors plus permission to control the member source.
+
+Saved places, downloaded copies, backups and Home Assistant’s own records are unaffected.
+
 ## Export a trip
 
 Open **Trips** in the sidebar or dashboard card, select a member and choose a saved journey. Once the full route has loaded, select **Export GPX** or **Export GeoJSON**. The browser downloads the entire recorded route, regardless of the playback position. If an in-app browser blocks downloads, open Home Assistant in a regular browser.
@@ -52,7 +66,11 @@ Both formats use metres, seconds and metres per second. Interrupted trips contai
 
 Choose the layer under **Configure → Map and address lookup**. Street tiles and address lookup are independent. Binnacle never falls back to a public provider when a local server fails.
 
-For addresses outside named places, link a phone address sensor or enter the base URL of **your own Nominatim server**. Binnacle appends `/reverse` and sends approximate coordinates rounded to three decimals for unnamed stationary locations. It serializes requests at least two seconds apart, caches up to 512 cells in memory for 24 hours and backs off for ten minutes on errors. Leave the URL blank to disable lookup. The public Nominatim endpoint is excluded. Keep credentials out of configuration URLs.
+Link a phone address sensor under **Configure → Member names and sensors** to use information Home Assistant already has. For nearby business hints, the sensor must provide coordinates close to the stop and a recent, single area of interest or premises name. The phone may use its own geocoding provider.
+
+For optional server lookups, enter the base URL of **your own Nominatim server**. Binnacle appends `/reverse` and sends unnamed stop coordinates rounded to three decimal places. Turn on **Look up nearby businesses on this server** to use four decimal places and request the [point-of-interest layer](https://nominatim.org/release-docs/latest/api/Reverse/#result-restriction). Binnacle checks the feature type, name and distance before showing a hint. It rejects businesses more than 50 metres away and fixes with reported errors above 40 metres. If there is no suitable match it requests an address.
+
+Requests run at least two seconds apart. Binnacle caches up to 512 results in memory for 24 hours and backs off for ten minutes on errors. Leave the URL blank for no server lookups. The public Nominatim endpoint is excluded. Keep credentials out of configuration URLs.
 
 ## Detection and tuning
 
@@ -83,7 +101,7 @@ Use **Settings → Automations & scenes → Create automation**. Pick an entity 
 
 | Event | Additional fields |
 | --- | --- |
-| `binnacle_departure`, `binnacle_arrival` | `place`, `place_id`, `timestamp`, `trip_id`. Unnamed stops use Away and a null place ID. |
+| `binnacle_departure`, `binnacle_arrival` | `place`, `place_id`, `timestamp`, `trip_id`. Unnamed stops use `Away` and a null place ID. An arrival may include a `nearby` hint if available at confirmation. A later lookup updates the display without repeating the event. |
 | `binnacle_trip_ended` | `trip_id`, `reason` of `arrival`, `gap` or `paused` |
 | `binnacle_heading_home` | `trip_id`, `distance` in metres. Fires once per trip when approaching within 5 km after gaining at least 250 m toward home. |
 | `binnacle_low_battery` | `battery` as a percentage. Rearms five percentage points above threshold. |
@@ -107,7 +125,7 @@ python -m pip install -r requirements-test.txt
 python -m pytest -q
 ```
 
-The tests exercise Core state updates and events, configuration schemas, registration and unload, SQLite rollback and restart, filtering, trip boundaries and permission checks. The browser smoke test uses synthetic data and a temporary loopback server. It downloads both export formats, compares all 2,001 samples across pages and checks recovery from an incomplete route. With Node.js, `playwright-core` and a local Chromium executable available, set `CHROMIUM_PATH` and run `node tests/ui.mjs`. It saves preview screenshots in the current directory.
+The tests exercise Core state updates and events, configuration schemas, registration and unload, SQLite rollback and restart, filtering, trip boundaries, place matching, visit counts, deletion and permissions. The browser smoke test uses synthetic data and a temporary loopback server. It checks place and deletion dialogs on mobile and desktop, downloads both export formats, compares all 2,001 samples across pages and checks recovery from an incomplete route. With Node.js, `playwright-core` and a local Chromium executable available, set `CHROMIUM_PATH` and run `node tests/ui.mjs`. It saves preview screenshots in the current directory.
 
 Report problems in [GitHub Issues](https://github.com/AftermathLK/Binnacle/issues). Remove coordinates, addresses, names and identifiers from any examples before posting.
 

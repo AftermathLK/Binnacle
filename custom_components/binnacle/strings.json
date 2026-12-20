@@ -89,12 +89,14 @@
       },
       "maps": {
         "title": "Map and address lookup",
-        "description": "Offline mode makes no tile requests. Public tiles reveal the viewed area and your IP to OpenStreetMap. For private streets use your own XYZ tiles. An optional self-hosted Nominatim server receives approximate stop coordinates. Leave blank to disable.",
+        "description": "Offline mode makes no tile requests. Public tiles reveal the viewed area and your IP to OpenStreetMap. For private streets use your own XYZ tiles. Leave the server blank for no lookups. A self-hosted Nominatim server receives stop coordinates rounded to 3 decimal places, or 4 with business lookup. Suggestions stay local.",
         "data": {
           "tiles": "Map layer",
           "url": "Custom XYZ URL template",
           "credit": "Custom tile attribution",
-          "geocoder": "Self-hosted Nominatim base URL"
+          "geocoder": "Self-hosted Nominatim base URL",
+          "venues": "Look up nearby businesses on this server (4 decimal places)",
+          "suggestions": "Suggest labels for frequent stops using local history"
         }
       }
     },

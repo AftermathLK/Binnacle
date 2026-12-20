@@ -47,7 +47,7 @@ def endpoint(value, *, tiles=False):
                 valid
                 or (value.startswith("/") and not value.startswith("//") and "\\" not in value)
             ) and all(item in value for item in ("{x}", "{y}", "{z}"))
-        return valid and url.hostname != "nominatim.openstreetmap.org" and not url.query
+        return valid and url.hostname.rstrip(".") != "nominatim.openstreetmap.org" and not url.query
     except ValueError:
         return False
 
@@ -239,6 +239,8 @@ class BinnacleOptions(config_entries.OptionsFlow):
                 user_input.get("url", ""), tiles=True
             ):
                 errors["url"] = "tiles"
+            if user_input.get("venues") and not user_input.get("geocoder"):
+                errors["geocoder"] = "geocoder"
             if user_input.get("geocoder") and not endpoint(user_input["geocoder"]):
                 errors["geocoder"] = "geocoder"
             if not errors:
@@ -255,6 +257,8 @@ class BinnacleOptions(config_entries.OptionsFlow):
                 vol.Optional("url"): sel.TextSelector(),
                 vol.Optional("credit"): sel.TextSelector(),
                 vol.Optional("geocoder"): sel.TextSelector(),
+                vol.Optional("venues", default=False): sel.BooleanSelector(),
+                vol.Optional("suggestions", default=True): sel.BooleanSelector(),
             }
         )
         return self.async_show_form(

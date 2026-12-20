@@ -45,7 +45,7 @@ small,.meta,.trip span,.info span:not(.avatar),.credit,.scale,.empty span{color:
 .battery i:after{content:"";position:absolute;right:-3px;width:1.5px;top:2px;height:4px;background:currentColor}
 .battery b{display:block;background:var(--accent);height:100%;border-radius:1px}
 .low{color:var(--red)} .low b{background:currentColor}
-section{display:flex;flex-direction:column}
+section{display:flex;flex-direction:column;overflow-y:auto}
 .mapwrap{position:relative;flex:1;min-height:320px;isolation:isolate}
 .chart,.tiles,.pins,.overlay{width:100%;height:100%;position:absolute;inset:0;overflow:hidden}
 .chart{touch-action:none;user-select:none;cursor:grab}
@@ -91,11 +91,24 @@ article{padding:23px 25px;border-top:1px solid var(--line)}
 .metrics div{display:grid;gap:3px}
 .metrics div+div{padding-left:20px;border-left:1px solid var(--line)}
 article> .metrics{margin:22px 0}
+.label-stop,.trip-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.label-stop{flex:1}
+article>.label-stop,.trip-actions:has(button){margin-top:16px}
+.label-stop button{color:var(--accent);font-size:13px;padding:8px 12px}
+.label-stop.frequent{background:var(--soft);padding:12px 14px;border-radius:14px}
+.label-stop.frequent div{flex:1;min-width:132px;display:grid;gap:2px}
+.label-stop.frequent strong{font-size:14px;color:var(--accent)}
+.trip .visit-tag{font-size:12px;color:var(--accent);font-weight:600}
+.trip-actions .remove-trip{border-color:transparent;color:var(--red);font-size:13px;margin-left:auto;padding:8px}
+.remove-trip:hover{background:color-mix(in srgb,var(--red) 8%,var(--surface))}
+.stop-dialog label{display:grid;gap:5px;font-weight:600;margin-bottom:14px}
+.stop-dialog input{width:100%;padding:10px;border:1px solid var(--line);background:var(--bg);border-radius:10px;font-size:16px;cursor:text;font-weight:400}
+.stop-dialog .stop-details{white-space:pre-line;overflow-wrap:anywhere;color:var(--fg);background:var(--bg);padding:12px;border-radius:12px}
+.stop-dialog .actions{justify-content:flex-end}
 .trip-heading,.exports{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .trip-heading{justify-content:space-between}
 .exports button{color:var(--accent);font-size:13px;padding:9px 12px}
 .exports .ic{width:17px;height:17px}
-section:has(.trip-heading){overflow-y:auto}
 .player{border-top:1px solid var(--line);padding-top:15px;gap:14px;flex-wrap:wrap}
 .player input{flex:auto;min-width:80px}
 .player output{min-width:118px;font-size:13px;font-weight:550}
@@ -140,6 +153,8 @@ dialog p{margin:14px 0;color:var(--dim)}
   .detail{gap:13px}.actions{margin-top:14px}
   .actions button{padding:9px 12px;flex:auto}
   .actions small{margin-left:0}
+  .trip-actions .label-stop.frequent{flex-basis:100%}
+  .trip-actions{gap:4px}
   .exports{width:100%;gap:6px}
   .exports button{flex:1 1 auto;padding:9px 6px}
   .player{gap:9px}.player input{order:2;min-width:100%}

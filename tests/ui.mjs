@@ -142,6 +142,132 @@ async function testExports(page) {
   assert.ok(requests.every((r) => r.type === "binnacle/history" && r.member === "person.maya"));
 }
 
+async function testPlaces(page) {
+  const get = (s) => page.locator(s);
+  await page.setViewportSize({ width: 1240, height: 850 });
+  await page.evaluate(() => {
+    const t = Math.floor(Date.now() / 1000);
+    const panel = document.createElement("binnacle-panel");
+    document.body.replaceChildren(panel);
+    const data = structuredClone(window.fixture);
+    const member = data.members[0];
+    Object.assign(member, {
+      place: null,
+      lat: 40.751,
+      lon: -73.979,
+      nearby: "McDonald's",
+      since: t - 640,
+      history_version: 1,
+      labelable: true,
+      visit_days: 5,
+      can_save_place: true,
+      can_delete_trip: true,
+    });
+    const trip = {
+      id: "visit",
+      origin: "Home",
+      destination: "Near McDonald's",
+      start: t - 1240,
+      last: t - 640,
+      duration: 600,
+      distance: 2900,
+      maximum: 10,
+      average: 4.83,
+      reason: "arrival",
+      labelable: true,
+      visit_days: 5,
+      nearby: "McDonald's",
+    };
+    const records = [trip];
+    window.edits = [];
+    window.hassMock.themes.darkMode = false;
+    window.hassMock.connection = {
+      subscribeMessage: async (cb) => {
+        window.redraw = (updates) => {
+          Object.assign(member, updates);
+          cb(data);
+        };
+        cb(data);
+        return () => {};
+      },
+    };
+    window.hassMock.callWS = async (msg) => {
+      if (msg.type === "binnacle/history")
+        return msg.trip
+          ? [
+              [trip.start, 40.745, -73.997, 0],
+              [trip.start + 200, 40.748, -73.991, 4],
+              [trip.start + 400, 40.749, -73.984, 7],
+              [trip.last, 40.751, -73.979, 0],
+            ]
+          : structuredClone(records);
+      window.edits.push(msg);
+      if (msg.type === "binnacle/delete_trip") records.length = 0;
+      else {
+        trip.destination = msg.name;
+        trip.labelable = false;
+        trip.visit_days = null;
+        member.labelable = false;
+        member.place = msg.name;
+        member.visit_days = null;
+      }
+      window.redraw({ history_version: member.history_version + 1 });
+    };
+    panel.hass = window.hassMock;
+  });
+  await get('[data-do="label"]').waitFor();
+  assert.equal(await get(".info h2").textContent(), "Near McDonald's");
+  assert.match(await get(".frequent").innerText(), /5 of the past 30 days/);
+  await page.screenshot({ path: "nearby.png" });
+  await get('[data-do="label"]').click();
+  assert.equal(await get('input[name="label"]').inputValue(), "McDonald's");
+  await page.evaluate(() => window.redraw({ since: 100 }));
+  await get('.stop-dialog [value="confirm"]').click();
+  assert.equal(await page.evaluate(() => window.edits.length), 0);
+  await get('[data-do="trips"]').click();
+  await get('[data-do="export"]').first().waitFor();
+  await page.evaluate(
+    () =>
+      (document.querySelector("binnacle-panel").shadowRoot.querySelector(".toast").hidden = true),
+  );
+  await page.screenshot({ path: "review-trips.png" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.screenshot({ path: "review-mobile.png" });
+  await get('[data-do="delete"]').click();
+  await page.screenshot({ path: "review-delete.png" });
+  await get('.stop-dialog [value="cancel"]').click();
+  assert.equal(await page.evaluate(() => window.edits.length), 0);
+  await get('[data-do="label"]').click();
+  await get('input[name="label"]').fill("Work");
+  await page.screenshot({ path: "review-label.png" });
+  await get('.stop-dialog [value="confirm"]').click();
+  await get(".trip-heading h2").filter({ hasText: "Home → Work" }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.edits[0]), {
+    type: "binnacle/save_place",
+    member: "person.maya",
+    trip: "visit",
+    name: "Work",
+    radius: 60,
+  });
+  assert.equal(await get('[data-do="label"]').count(), 0);
+  await get('[data-do="delete"]').click();
+  await page.evaluate(() => window.redraw({ can_delete_trip: false }));
+  await get(".stop-dialog").waitFor({ state: "detached" });
+  assert.equal(await page.evaluate(() => window.edits.length), 1);
+  assert.equal(await get('[data-do="delete"]').count(), 0);
+  await page.evaluate(() => window.redraw({ can_delete_trip: true }));
+  await get('[data-do="delete"]').click();
+  await get('.stop-dialog [value="confirm"]').click();
+  await get(".empty").waitFor();
+  assert.equal(await get('[data-do="export"]').count(), 0);
+  assert.equal(await get(".trail").count(), 0);
+  assert.deepEqual(await page.evaluate(() => window.edits[1]), {
+    type: "binnacle/delete_trip",
+    member: "person.maya",
+    trip: "visit",
+  });
+}
+
 let browser;
 try {
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, headless: true });
@@ -344,10 +470,11 @@ try {
   await page.screenshot({ path: "card.png" });
   await page.evaluate(() => window.emit(window.fixture));
   await testExports(page);
+  await testPlaces(page);
   assert.deepEqual(errors, []);
   assert.deepEqual(external, []);
   console.log(
-    "Panel, card, map, actions, playback, GPX and GeoJSON downloads, escaping, privacy and offline requests passed.",
+    "Panel, card, map, actions, playback, stop labels, deletion, GPX and GeoJSON downloads, escaping, privacy and offline requests passed.",
   );
 } finally {
   await browser?.close();

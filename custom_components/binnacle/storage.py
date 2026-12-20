@@ -91,11 +91,19 @@ class Store:
     async def history(self, member, before, limit=30):
         async with self.lock:
             rows = await self.db.execute_fetchall(
-                """SELECT summary FROM trips WHERE member=? AND ended IS NOT NULL
-                   AND start<? ORDER BY start DESC LIMIT ?""",
+                """SELECT t.summary, a.lat, a.lon, b.lat, b.lon FROM trips t
+                   LEFT JOIN points a ON a.trip=t.id AND a.t=t.start
+                   LEFT JOIN points b ON b.trip=t.id AND b.t=t.ended
+                   WHERE t.member=? AND t.ended IS NOT NULL AND t.start<?
+                   ORDER BY t.start DESC LIMIT ?""",
                 (member, before, limit),
             )
-        return [json.loads(row[0]) for row in rows]
+        # Old summaries used rounded coordinate strings. Keep the actual samples
+        # available for matching small places without loading the whole route.
+        return [
+            {**json.loads(row[0]), "_points": {"origin": row[1:3], "destination": row[3:5]}}
+            for row in rows
+        ]
 
     async def route(self, member, trip_id, after=0, limit=2000):
         """Page by timestamp so even long trips have bounded message sizes."""
@@ -108,16 +116,75 @@ class Store:
                 (trip_id, after, trip_id, member, limit),
             )
 
+    async def delete_trip(self, member, trip_id):
+        """Remove a saved journey and its points atomically. Never remove an active trip."""
+        async with self.lock:
+            try:
+                async with self.db.execute(
+                    "DELETE FROM trips WHERE member=? AND id=? AND ended IS NOT NULL",
+                    (member, trip_id),
+                ) as cursor:
+                    deleted = cursor.rowcount == 1
+                await self.db.commit()
+                return deleted
+            except BaseException:
+                await self.db.rollback()
+                raise
+
+    async def arrival(self, member, trip_id):
+        """Derive place coordinates from the selected member's actual arrival sample."""
+        async with self.lock:
+            rows = await self.db.execute_fetchall(
+                """SELECT p.lat, p.lon, json_extract(t.summary, '$.destination')
+                   FROM trips t JOIN points p ON p.trip=t.id AND p.t=t.ended
+                   WHERE t.member=? AND t.id=? AND json_extract(t.summary, '$.reason')='arrival'""",
+                (member, trip_id),
+            )
+        return rows[0] if rows else None
+
+    async def visits(self, member, since):
+        """Only confirmed arrivals with acceptable precision count toward suggestions."""
+        async with self.lock:
+            return await self.db.execute_fetchall(
+                """SELECT t.ended,p.lat,p.lon,json_extract(t.summary,'$.destination') FROM trips t
+                   JOIN points p ON p.trip=t.id AND p.t=t.ended
+                   WHERE t.member=? AND t.ended>=?
+                   AND json_extract(t.summary,'$.reason')='arrival'
+                   AND coalesce(json_extract(t.summary,'$.arrival_accuracy'),0)<=60""",
+                (member, since),
+            )
+
+    async def set_venue(self, member, ended, name):
+        """Attach a late local lookup without re-creating a pruned or deleted journey."""
+        async with self.lock:
+            try:
+                async with self.db.execute(
+                    """UPDATE trips SET summary=json_set(summary,'$.destination_hint',?)
+                       WHERE member=? AND ended=? AND json_extract(summary,'$.reason')='arrival'
+                       AND json_extract(summary,'$.destination_hint') IS NULL""",
+                    (name, member, ended),
+                ) as cursor:
+                    updated = cursor.rowcount > 0
+                await self.db.commit()
+                return updated
+            except BaseException:
+                await self.db.rollback()
+                raise
+
     async def prune(self, cutoff, members):
         """Enforce retention and forget members deliberately removed from options."""
         async with self.lock:
             try:
-                await self.db.execute("DELETE FROM trips WHERE ended < ?", (cutoff,))
+                async with self.db.execute(
+                    "DELETE FROM trips WHERE ended < ?", (cutoff,)
+                ) as cursor:
+                    expired = cursor.rowcount > 0
                 for (key,) in await self.db.execute_fetchall("SELECT member FROM tracks"):
                     if key not in members:
                         await self.db.execute("DELETE FROM trips WHERE member=?", (key,))
                         await self.db.execute("DELETE FROM tracks WHERE member=?", (key,))
                 await self.db.commit()
+                return expired
             except BaseException:
                 await self.db.rollback()
                 raise

@@ -33,6 +33,8 @@ class MemberSensor(MemberEntity, SensorEntity):
         view = self.home.view(self.key)
         value = view.get(self.field)
         if self.field == "place" and view.get("updated"):
+            if not value and view.get("nearby"):
+                return f"Near {view['nearby']}"
             return value or ("In transit" if view.get("trip") else "Away")
         if value is not None and self.field in ("since", "checked_in"):
             return datetime.fromtimestamp(value, UTC)

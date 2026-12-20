@@ -5,6 +5,7 @@ import { style } from "./style.js";
 const colors = ["#087e78", "#7151ba", "#be592c", "#3173ba", "#b54977", "#598133"];
 const paths = {
   fit: "M4 9V4H9 M15 4H20V9 M20 15V20H15 M9 20H4V15 M9 12A3 3 0 1 0 15 12A3 3 0 1 0 9 12",
+  trash: "M4 6H20 M9 6V3H15V6 M6 6L7 21H17L18 6 M10 10V17 M14 10V17",
   download: "M12 3V15 M7 10L12 15L17 10 M4 15V20H20V15",
   plus: "M5 12H19 M12 5V19",
   minus: "M5 12H19",
@@ -58,7 +59,9 @@ const locationName = (m) =>
     ? "Tracking paused"
     : !m.updated
       ? "Waiting for GPS"
-      : m.place || m.address || (m.trip ? "In transit" : "Away");
+      : m.place ||
+        (m.nearby && `Near ${m.nearby}`) ||
+        (m.trip ? "In transit" : m.address || "Away");
 const battery = (m) =>
   m.battery == null
     ? ""
@@ -118,6 +121,7 @@ class Binnacle extends HTMLElement {
     clearTimeout(this.toastTimer);
   }
   detach() {
+    this.el(".stop-dialog")?.close();
     this.clearRoute();
     this.members = [];
     this.trips = [];
@@ -144,6 +148,7 @@ class Binnacle extends HTMLElement {
     this.subscription = conn.subscribeMessage(
       (data) => {
         if (this.conn !== conn) return;
+        const previous = this.member;
         this.data = data;
         this.members = (data?.members || []).map((m, i) => ({
           ...m,
@@ -156,6 +161,14 @@ class Binnacle extends HTMLElement {
             .join("")
             .toUpperCase(),
         }));
+        const dialog = this.el(".stop-dialog");
+        if (
+          dialog &&
+          (!this.member ||
+            !this.member[dialog.dataset.permission] ||
+            (!this.historyMode && this.member.paused))
+        )
+          dialog.close();
         if (!this.members.length) {
           this.clearRoute();
           this.trips = [];
@@ -173,8 +186,11 @@ class Binnacle extends HTMLElement {
           this.focus = null;
         }
         if (this.member.paused) this.focus = null;
-        if (this.historyMode && first) {
-          this.loadTrips();
+        if (
+          this.historyMode &&
+          (first || previous?.history_version !== this.member.history_version)
+        ) {
+          this.loadTrips(false, first ? null : this.trip?.id);
           return;
         }
         if (!this.historyMode) this.syncLive();
@@ -254,7 +270,7 @@ class Binnacle extends HTMLElement {
       }
     }
   }
-  async loadTrips(more = false) {
+  async loadTrips(more = false, preferred = null) {
     if (!more) {
       this.clearRoute();
       this.trips = [];
@@ -274,7 +290,7 @@ class Binnacle extends HTMLElement {
       this.trips.push(...page);
       this.hasMore = page.length === 30;
       this.loading = false;
-      if (!more && page.length) this.selectTrip(page[0]);
+      if (!more && page.length) this.selectTrip(page.find((t) => t.id === preferred) || page[0]);
       else this.render();
     } catch {
       if (token === this.generation) {
@@ -347,6 +363,15 @@ class Binnacle extends HTMLElement {
         .join("")}</div>`;
   }
 
+  labelAction(stop) {
+    if (!stop.labelable || !this.member.can_save_place) return "";
+    const days = stop.visit_days;
+    return `<div class="label-stop ${days ? "frequent" : ""}">
+      ${days ? `<div><strong>Frequent stop</strong><small>Visited on ${Number(days)} of the past 30 days. Name this place?</small></div>` : ""}
+      <button data-do="label">${icon("pin")}Label place</button>
+    </div>`;
+  }
+
   detail() {
     const m = this.member;
     const latest = m.checked_in ? `Checked in ${age(m.checked_in).toLowerCase()}` : "";
@@ -354,8 +379,8 @@ class Binnacle extends HTMLElement {
       ? "New locations are not being saved."
       : m.updated
         ? [
-            m.address && m.place ? m.address : "",
-            `${m.lat.toFixed(5)}, ${m.lon.toFixed(5)}`,
+            m.address && (m.place || m.nearby) ? m.address : "",
+            !m.place && !m.address && !m.nearby ? `${m.lat.toFixed(5)}, ${m.lon.toFixed(5)}` : "",
             m.accuracy ? `±${Math.round(m.accuracy)} m` : "",
             age(m.updated),
           ]
@@ -368,7 +393,7 @@ class Binnacle extends HTMLElement {
       <div class="actions">${m.actions.check_in ? `<button class="primary" data-do="check_in">${icon("check")}Check in</button>` : ""}
       ${m.actions.pause ? `<button data-do="pause">${icon(m.paused ? "play" : "pause")}${m.paused ? "Resume" : "Pause"}</button>` : ""}
       ${m.actions.sos ? `<button class="danger" data-do="sos">${icon("help")}SOS</button>` : ""}
-      <small>${esc(latest)}</small></div>`;
+      <small>${esc(latest)}</small></div>${this.labelAction(m)}`;
   }
 
   tripList() {
@@ -379,7 +404,8 @@ class Binnacle extends HTMLElement {
           (t, i) => `<button class="trip" data-trip="${i}" aria-pressed="${t.id === this.trip?.id}">
         <small>${date(t.start)} · ${clock(t.start)}</small>
         <strong>${esc(t.origin)}</strong><strong>${esc(t.destination || (t.reason === "paused" ? "Tracking paused" : "Signal lost"))}</strong>
-        <span>${distance(t.distance, this.mi)} · ${duration(t.duration)}</span></button>`,
+        <span>${distance(t.distance, this.mi)} · ${duration(t.duration)}</span>
+        ${t.visit_days && this.member.can_save_place ? '<span class="visit-tag">Frequent stop</span>' : ""}</button>`,
         )
         .join("")}</div>
         ${this.listError ? '<button data-do="retry">Retry history</button>' : this.loading ? "<p>Loading trips…</p>" : this.hasMore ? '<button data-do="more">Older trips</button>' : ""}`;
@@ -426,7 +452,11 @@ class Binnacle extends HTMLElement {
         <button class="primary" data-do="play" aria-label="Play or pause route">${icon("play")}</button><output></output>
         <input aria-label="Route timeline" type="range" min="0" max="${this.route.length - 1}" value="${this.index}"><small>${clock(t.last)}</small></div>`
               : "No route samples available."
-      }`;
+      }
+      <div class="trip-actions">
+        ${this.labelAction(t)}
+        ${this.member.can_delete_trip ? `<button class="remove-trip" data-do="delete">${icon("trash")}Delete trip</button>` : ""}
+      </div>`;
   }
 
   seek(index) {
@@ -436,7 +466,7 @@ class Binnacle extends HTMLElement {
     this.chart.seek(index);
     if (this.el("output")) {
       this.el("output").textContent = clock(p[0]) + " · " + speed(p[3], this.mi);
-      this.el("input").value = index;
+      this.el('input[type="range"]').value = index;
     }
   }
   stop() {
@@ -470,6 +500,78 @@ class Binnacle extends HTMLElement {
     if (this.clientWidth <= 780 && this.el("section").getBoundingClientRect().top < 0)
       this.el("section").scrollIntoView({ block: "start", behavior: "smooth" });
   }
+  async editStop(remove) {
+    const member = this.member;
+    const trip = this.historyMode ? this.trip : null;
+    const stop = trip || member;
+    const token = this.generation;
+    if (remove ? !trip || !member.can_delete_trip : !member.can_save_place || !stop.labelable)
+      return;
+    this.stop();
+    const dialog = document.createElement("dialog");
+    dialog.className = "stop-dialog";
+    dialog.dataset.permission = remove ? "can_delete_trip" : "can_save_place";
+    dialog.setAttribute("aria-labelledby", "stop-title");
+    const title = remove ? "Delete this trip?" : "Label this place";
+    const description = trip
+      ? `${member.name} · ${date(trip.start)} · ${clock(trip.start)}\n${trip.origin} → ${trip.destination || "Interrupted"}`
+      : `${member.name} · ${locationName(member)}`;
+    dialog.innerHTML = `<form method="dialog">
+      <h2 id="stop-title">${title}</h2>
+      <p class="stop-details">${esc(description)}</p>
+      ${
+        remove
+          ? "<p>This permanently deletes the trip and its route from Binnacle. Downloaded copies stay on your devices.</p>"
+          : `<label>Place name<input name="label" type="text" maxlength="80" placeholder="Work, school, café…" required autofocus></label>
+        <label>Radius in metres<input name="radius" type="number" value="60" min="10" max="50000" required></label>
+        <p>This place will be visible to the household and used for future arrivals. Edit it in Binnacle’s Custom places settings.</p>`
+      }
+      <div class="actions">
+        <button type="button" value="cancel" ${remove ? "autofocus" : ""}>Cancel</button>
+        <button value="confirm" class="${remove ? "danger" : "primary"}">${remove ? "Delete trip" : "Save place"}</button>
+      </div>
+    </form>`;
+    this.el(".shell").append(dialog);
+    dialog.querySelector('[value="cancel"]').addEventListener("click", () => dialog.close());
+    const name = dialog.querySelector('[name="label"]');
+    if (name) {
+      const existing = this.data.places?.some((place) => place.name === stop.nearby);
+      name.value = existing ? "" : stop.nearby || "";
+      name.addEventListener("input", () =>
+        name.setCustomValidity(name.value.trim() ? "" : "Enter a place name."),
+      );
+    }
+    dialog.showModal();
+    await new Promise((resolve) => dialog.addEventListener("close", resolve, { once: true }));
+    dialog.remove();
+    if (dialog.returnValue !== "confirm") return;
+    if (
+      token !== this.generation ||
+      member.id !== this.selected ||
+      (!trip && member.since !== this.member?.since)
+    ) {
+      this.toast("The selected stop changed. Open it again.");
+      return;
+    }
+    const target = trip ? { trip: trip.id } : { since: member.since };
+    const request = remove
+      ? { type: "binnacle/delete_trip" }
+      : {
+          type: "binnacle/save_place",
+          name: name.value.trim(),
+          radius: dialog.querySelector('[name="radius"]').valueAsNumber,
+        };
+    try {
+      await this._hass.callWS({ ...request, member: member.id, ...target });
+      if (remove && token === this.generation) this.loadTrips();
+      this.toast(remove ? "Trip deleted" : "Shared place saved");
+    } catch (error) {
+      if (error?.code === "not_found" && this.historyMode && this.generation === token)
+        this.loadTrips();
+      this.toast(error?.message || "Unable to make that change. Please try again.");
+    }
+  }
+
   async click(button) {
     if (!button || !this.member) return;
     const { member, trip, do: op } = button.dataset;
@@ -494,6 +596,7 @@ class Binnacle extends HTMLElement {
     } else if (op === "more") this.loadTrips(true);
     else if (op === "route") this.loadRoute();
     else if (op === "play") this.play();
+    else if (op === "label" || op === "delete") await this.editStop(op === "delete");
     else if (op === "export" && this.canExport) {
       try {
         downloadTrip(this.trip, this.route, button.dataset.format);

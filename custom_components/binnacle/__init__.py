@@ -11,7 +11,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from .const import DOMAIN, VERSION
 from .coordinator import SIGNAL, Household
-from .websocket import history, subscribe
+from .websocket import delete_trip, history, save_place, subscribe
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR, Platform.BUTTON, Platform.SWITCH]
@@ -25,10 +25,16 @@ async def async_setup(hass, config):
     )
     websocket_api.async_register_command(hass, subscribe)
     websocket_api.async_register_command(hass, history)
+    websocket_api.async_register_command(hass, delete_trip)
+    websocket_api.async_register_command(hass, save_place)
     return True
 
 
 async def _reload(hass, entry):
+    home = entry.runtime_data
+    if home.base_options == {k: v for k, v in entry.options.items() if k != "places"}:
+        await home.refresh_places()
+        return
     registry = dr.async_get(hass)
     for device in dr.async_entries_for_config_entry(registry, entry.entry_id):
         if any(

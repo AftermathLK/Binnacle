@@ -68,6 +68,9 @@ class Trip:
     reason: str | None = None
     heading_home: bool = False
     home_distance: float = 0
+    origin_hint: str | None = None
+    destination_hint: str | None = None
+    arrival_accuracy: float = 0
 
     def summary(self):
         data = asdict(self)
@@ -290,6 +293,7 @@ class Track:
         if fix.t - self.stop.t < dwell:
             return
         trip.destination = label(self.stop, here)
+        trip.arrival_accuracy = self.stop.accuracy
         trip.reason = "arrival"
         # Dwell confirms arrival, but isn't part of the journey.
         trip.last = self.stop.t

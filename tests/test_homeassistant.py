@@ -135,6 +135,11 @@ def test_config_flow_and_options(tmp_path):
                 {"tiles": "offline", "geocoder": "https://nominatim.openstreetmap.org"}
             )
         )["errors"]
+        maps = (await opts.async_step_maps())["data_schema"]({})
+        assert maps["suggestions"] and not maps["venues"]
+        assert (await opts.async_step_maps({**maps, "venues": True}))["errors"]["geocoder"]
+        maps.update(geocoder="http://nominatim.local", venues=True, suggestions=False)
+        assert (await opts.async_step_maps(maps))["data"]["maps"] == maps
         tracking = (await opts.async_step_tracking())["data_schema"]({})
         tracking["arrival"] = tracking["departure"]
         assert (await opts.async_step_tracking(tracking))["errors"]

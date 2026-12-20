@@ -28,6 +28,8 @@ def test_panel_subscription_reload_and_remove(tmp_path):
         hass.http.async_register_static_paths.assert_awaited_once()
         assert "binnacle/subscribe" in hass.data["websocket_api"]
         assert "binnacle/history" in hass.data["websocket_api"]
+        assert "binnacle/save_place" in hass.data["websocket_api"]
+        assert "binnacle/delete_trip" in hass.data["websocket_api"]
         assert await binnacle.async_setup_entry(hass, entry)
         try:
             assert "binnacle" in hass.data[frontend.DATA_PANELS]

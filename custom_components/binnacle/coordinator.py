@@ -17,8 +17,18 @@ from homeassistant.helpers.event import (
 )
 
 from .const import ACTIONS, AUXILIARY, DEFAULTS, DOMAIN
-from .engine import Change, Fix, Place, Track, movement
+from .engine import Change, Fix, Place, Position, Track, movement, resolve
 from .geocode import Addresses
+from .places import (
+    MIN_DAYS,
+    VISIT_RADIUS,
+    WINDOW,
+    describe_trip,
+    nearby_saved,
+    phone_venue,
+    unnamed,
+    visit_days,
+)
 from .storage import Store
 
 SIGNAL = "binnacle_update"
@@ -57,6 +67,13 @@ def gps(state):
     )
 
 
+def stationary_stop(track):
+    """Suppress stop actions on a moving baseline, pending departure or interrupted trip."""
+    if track.since and not track.pending and track.last and (track.last.speed or 0) <= 2.5:
+        return track.anchor
+    return None
+
+
 def make_place(key, name, loc):
     lat, lon = number(loc.get("latitude"), 100), number(loc.get("longitude"), 200)
     radius = number(loc.get("radius"), 100)
@@ -69,6 +86,7 @@ class Household:
     def __init__(self, hass, entry):
         self.hass = hass
         self.entry = entry
+        self.base_options = {k: v for k, v in entry.options.items() if k != "places"}
         self.members = entry.options["members"]
         self.settings = {**DEFAULTS, **entry.options.get("tracking", {})}
         self.maps = entry.options.get("maps", {})
@@ -77,7 +95,11 @@ class Household:
         self.lock = asyncio.Lock()
         self.closed = False
         self.listeners = []
-        self.addresses = Addresses(hass, self.maps.get("geocoder"), self.notify)
+        self.addresses = Addresses(
+            hass, self.maps.get("geocoder"), self.address_ready, self.maps.get("venues", False)
+        )
+        self.days = {}
+        self.history_versions = dict.fromkeys(self.members, 0)
         self.actions = {}
 
     def places(self):
@@ -89,6 +111,15 @@ class Household:
             if p := make_place(key, custom["name"], custom["location"]):
                 result.append(p)
         return result
+
+    def visible_places(self, can_read):
+        places, hidden = [], set()
+        for place in self.places():
+            if place.id.startswith("custom.") or can_read(place.id):
+                places.append(place)
+            else:
+                hidden.add(place.name)
+        return places, hidden - {p.name for p in places}
 
     @callback
     def notify(self, key=None):
@@ -114,6 +145,7 @@ class Household:
         )
         for key in self.members:
             await self.update(key, self.hass.states.get(key))
+            await self.refresh_days(key)
         await self.tick()
 
     async def close(self, *_):
@@ -130,7 +162,14 @@ class Household:
     async def prune(self, *_):
         async with self.lock:
             if not self.closed:
-                await self.store.prune(time() - self.settings["retention"] * 86400, self.members)
+                expired = await self.store.prune(
+                    time() - self.settings["retention"] * 86400, self.members
+                )
+                for key in self.tracks:
+                    await self.refresh_days(key)
+                    if expired:
+                        self.history_versions[key] += 1
+                    self.notify(key)
 
     async def _state(self, event):
         source = event.data["entity_id"]
@@ -138,7 +177,7 @@ class Household:
             await self.update(source, event.data.get("new_state"))
         for key, profile in self.members.items():
             if any(profile.get(k) == source for k in AUXILIARY):
-                await self.update(key)
+                await self.update(key, address_changed=profile.get("address") == source)
 
     def auxiliary(self, key):
         profile = self.members[key]
@@ -161,14 +200,108 @@ class Household:
             )
         return result
 
+    async def refresh_places(self):
+        """Apply place-only edits without disconnecting playback or generating trips."""
+        async with self.lock:
+            if self.closed:
+                return
+            places = self.places()
+            for key, current in self.tracks.items():
+                if current.anchor and not current.pending:
+                    updated = resolve(current.anchor, places)
+                    if updated != current.place:
+                        track = deepcopy(current)
+                        track.place = updated
+                        await self.store.save(key, track, Change())
+                        self.tracks[key] = track
+                await self.refresh_days(key)
+                self.history_versions[key] += 1
+            self.notify()
+
+    async def recent_visits(self, key, places):
+        if not self.maps.get("suggestions", True):
+            return []
+        rows = await self.store.visits(
+            key, time() - min(WINDOW, self.settings["retention"] * 86400)
+        )
+        return [
+            (t, lat, lon)
+            for t, lat, lon, label in rows
+            if unnamed(label) and not resolve(Position(lat, lon), places)
+        ]
+
+    async def refresh_days(self, key):
+        self.days.pop(key, None)
+        track = self.tracks[key]
+        if (
+            track.anchor
+            and track.anchor.accuracy <= VISIT_RADIUS
+            and not track.paused
+            and not track.place
+        ):
+            visits = await self.recent_visits(key, self.places())
+            days = visit_days(track.anchor, visits)
+            if days >= MIN_DAYS:
+                self.days[key] = days
+
+    async def history(self, key, before, can_read):
+        async with self.lock:
+            if self.closed:
+                return []
+            places, hidden_names = self.visible_places(can_read)
+            trips = await self.store.history(key, before)
+            visits = await self.recent_visits(key, places) if trips else []
+            return [describe_trip(trip, places, visits, hidden_names) for trip in trips]
+
+    async def delete_trip(self, key, trip_id):
+        async with self.lock:
+            if self.closed or not await self.store.delete_trip(key, trip_id):
+                return False
+            self.history_versions[key] += 1
+            await self.refresh_days(key)
+            self.notify(key)
+            return True
+
+    def venue(self, key, fix):
+        source = self.members[key].get("address")
+        state = self.hass.states.get(source) if source else None
+        return (phone_venue(state, fix) if usable(state) else None) or self.addresses.venue(fix)
+
+    async def address_ready(self, key, fix):
+        async with self.lock:
+            track = self.tracks[key]
+            if self.closed or track.paused or stationary_stop(track) != fix or track.place:
+                return
+            await self.record_venue(key, fix)
+            self.notify(key)
+
+    async def record_venue(self, key, anchor):
+        name = self.venue(key, anchor)
+        if name and await self.store.set_venue(key, anchor.t, name):
+            self.history_versions[key] += 1
+
     async def commit(self, key, track, delta):
+        previous = self.tracks[key]
+        if delta.trip:
+            if not previous.trip and previous.anchor and not previous.place and previous.since:
+                delta.trip.origin_hint = self.venue(key, previous.anchor)
+            if delta.trip.reason == "arrival" and not track.place:
+                delta.trip.destination_hint = self.venue(key, track.anchor)
+                if delta.trip.destination_hint:
+                    for kind, fields in delta.events:
+                        if kind == "arrival":
+                            fields["nearby"] = delta.trip.destination_hint
         await self.store.save(key, track, delta)
         self.tracks[key] = track
+        if previous.anchor != track.anchor:
+            await self.refresh_days(key)
+        if delta.trip and delta.trip.reason:
+            self.history_versions[key] += 1
         for event, fields in delta.events:
             self.hass.bus.async_fire(f"{DOMAIN}_{event}", {"member": key, **fields})
         self.notify(key)
 
-    async def update(self, key, state=None):
+    async def update(self, key, state=None, *, address_changed=False):
         async with self.lock:
             if self.closed or self.tracks[key].paused:
                 return
@@ -178,20 +311,24 @@ class Household:
             aux = self.auxiliary(key)
             change = delta or Change()
             track.battery(aux["battery"], self.settings["battery_low"], change)
-            if delta or track.low != self.tracks[key].low:
+            changed = delta is not None or track.low != self.tracks[key].low
+            if changed:
                 await self.commit(key, track, change)
-            else:
-                self.notify(key)
             if (
-                delta
-                and track.last
+                (fix or address_changed)
+                and usable(self.hass.states.get(key))
+                and stationary_stop(track)
                 and time() - track.last.t < self.settings["gap"]
-                and not track.trip
                 and not track.place
-                and not track.pending
-                and not aux["address"]
             ):
-                self.addresses.request(key, track.last)
+                if address_changed and aux["address"]:
+                    await self.record_venue(key, track.anchor)
+                if not aux["address"] or (
+                    self.addresses.venues and not self.venue(key, track.anchor)
+                ):
+                    self.addresses.request(key, track.anchor)
+            if not changed or address_changed:
+                self.notify(key)
 
     async def tick(self, *_):
         async with self.lock:
@@ -231,7 +368,7 @@ class Household:
                     context=context,
                 )
 
-    def view(self, key):
+    def view(self, key, places=None):
         track = self.tracks[key]
         source = self.hass.states.get(key)
         name = self.members[key].get("name") or (source.name if source else key)
@@ -243,14 +380,28 @@ class Household:
         if not (fix := track.last):
             return result
         stale = not usable(source) or time() - fix.t > self.settings["gap"]
-        address = aux["address"] or self.addresses.get(fix)
+        stop = stationary_stop(track)
+        saved = track.place
+        if saved and places is not None:
+            saved = next((p for p in places if p.id == saved.id), None)
+        if stop and not track.place:
+            if places is None:
+                places = self.places()
+            saved = resolve(stop, places)
+        address = aux["address"] or (self.addresses.get(stop) if stop else None)
+        if stop and not saved and not track.place and not stale:
+            result.update(
+                labelable=True,
+                visit_days=self.days.get(key),
+                nearby=self.venue(key, stop) or nearby_saved(stop, places),
+            )
         result.update(
             lat=fix.lat,
             lon=fix.lon,
             accuracy=fix.accuracy,
             updated=fix.t,
             stale=stale,
-            place=track.place.name if track.place else None,
+            place=saved.name if saved else None,
             address=address,
             since=track.since,
             speed=None if stale else track.speed,
@@ -259,8 +410,9 @@ class Household:
         )
         return result
 
-    def snapshot(self, can_read, can_control):
+    def snapshot(self, can_read, can_control, is_admin=False):
         members = []
+        places, hidden_names = self.visible_places(can_read)
         for key in self.members:
             if not self.visible(key, can_read):
                 continue
@@ -269,10 +421,24 @@ class Household:
                 for (owner, name), entity_id in self.actions.items()
                 if owner == key and can_control(entity_id)
             }
-            members.append({**self.view(key), "actions": actions})
-        places = [asdict(p) for p in self.places() if p.id.startswith("custom.") or can_read(p.id)]
+            view = self.view(key, places)
+            if view.get("trip") and view["trip"]["origin"] in hidden_names:
+                view["trip"]["origin"] = "Private place"
+            members.append(
+                {
+                    **view,
+                    "actions": actions,
+                    "can_delete_trip": can_control(key),
+                    "can_save_place": is_admin and can_control(key),
+                    "history_version": self.history_versions[key],
+                }
+            )
         maps = {k: self.maps[k] for k in ("tiles", "url", "credit") if k in self.maps}
-        return {"members": members, "places": places if members else [], "maps": maps}
+        return {
+            "members": members,
+            "places": [asdict(p) for p in places] if members else [],
+            "maps": maps,
+        }
 
     def visible(self, key, can_read):
         return (
