@@ -125,6 +125,73 @@ dialog p{margin:14px 0;color:var(--dim)}
 .toast{pointer-events:none;position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:#102d42;color:white;z-index:5;padding:13px 20px;box-shadow:var(--shade);border-radius:14px}
 .message,.empty{padding:40px;text-align:center;color:var(--dim);align-items:center}
 .empty{padding:20px}.empty b{color:var(--fg);font-size:17px}
+.report{max-width:1240px;margin:auto;padding:24px;display:grid;gap:18px;grid-template-columns:minmax(0,1fr)}
+.report-tools,.report-member,.periods,.calendar,.report-range,.report-title,.stay>div,.ongoing{display:flex;align-items:center;gap:10px}
+.report-tools,.report-title{justify-content:space-between}
+.report-member{min-width:0}
+.report-member select{margin:0;min-width:0;width:auto;max-width:100%;text-overflow:ellipsis}
+.periods{padding:4px;gap:3px;border:1px solid var(--line);background:var(--surface);border-radius:16px}
+.periods button{font-size:14px;min-height:36px;border:0;padding:7px 15px;color:var(--dim)}
+.periods [aria-pressed=true]{background:var(--accent);color:var(--surface)}
+.calendar,.report-range{justify-content:center;flex-wrap:wrap}
+.calendar button{padding:8px 11px}
+.calendar h2{font-size:18px;letter-spacing:-.4px;text-align:center}
+.report button:disabled{opacity:.48;cursor:default}
+.report-range{align-items:flex-end}
+.report-range label{display:grid;gap:4px;font-size:13px;color:var(--dim);min-width:0}
+.report-range input{border:1px solid var(--line);background:var(--surface);color:var(--fg);min-height:42px;max-width:100%;padding:8px;border-radius:10px}
+.report-stats,.report-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:13px}
+.report-stats>div,.report-block{padding:20px;border-radius:18px;border:1px solid var(--line);background:var(--surface);box-shadow:0 3px 10px #122e4204;min-width:0}
+.report-stats>div:first-child{background:var(--accent);color:var(--surface);border-color:var(--accent)}
+.report-stats>div:first-child small{color:inherit}
+.report-stats strong{display:block;margin-top:6px;font-size:clamp(18px,2.2cqw,27px);line-height:1.25;letter-spacing:-.6px;overflow-wrap:anywhere}
+.report-grid{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
+.report-block{padding:22px}
+.report-title{margin-bottom:17px}
+.report-title h2{font-size:18px}
+.report-title b{color:var(--accent)}
+.stay{margin-top:20px}
+.stay b,.report-block button b{white-space:nowrap;margin-left:auto}
+.stay small{white-space:nowrap}
+.stay strong,.report-block button strong{overflow-wrap:anywhere}
+.bar{margin-top:7px;height:9px;border-radius:10px;background:var(--bg)}
+.bar i{height:100%;min-width:3px;border-radius:10px}
+.report-block button{width:100%;text-align:left;border:none;border-bottom:1px solid var(--line);border-radius:0;padding:13px 5px}
+.report-block button span{display:grid;gap:3px;min-width:0}
+.report-block button small{font-weight:400}
+.report-block button>.ic{color:var(--dim);width:16px}
+.report-block [data-open=longest]{border-radius:13px;background:var(--soft);border:none;padding:14px;margin-bottom:5px}
+.report-block [data-open=longest] small{color:var(--accent);font-weight:600;display:flex;align-items:center;gap:6px}
+.report-block [data-open=longest]:hover,.report-block [data-open]:focus-visible{outline:2px solid var(--accent)}
+.report-block p,.report-note{color:var(--dim);font-size:13px}
+.report-note{text-align:center}
+.ongoing{padding:12px 16px;border-radius:14px;background:var(--soft);flex-wrap:wrap;overflow-wrap:anywhere}
+.ongoing i{height:8px;width:8px;border-radius:50%;background:var(--accent)}
+.ongoing b{color:var(--accent)}
+.ongoing small{margin-left:auto}
+@container (max-width:900px){
+  .report-stats>div,.report-block{padding:15px}
+  .report{padding:14px;gap:13px}
+  .report-grid,.report-stats{gap:9px}
+}
+@container (max-width:730px){
+  .report-grid{grid-template-columns:minmax(0,1fr)}
+  .report-stats{grid-template-columns:repeat(6,minmax(0,1fr))}
+  .report-stats>div{grid-column:span 2;padding:12px 10px}
+  .report-stats>div:nth-child(-n+2){grid-column:span 3}
+  .report-stats>div:nth-child(-n+2) strong{font-size:23px}
+  .report-tools{flex-wrap:wrap}
+  .periods{width:100%}
+  .periods button{flex:1;padding:6px}
+  .calendar{gap:5px}
+  .calendar h2{font-size:15px;flex:1}
+  .calendar button{padding:7px}
+  .report-member{width:100%}
+  .report-member select{flex:1}
+  .report-range{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .report-range button{grid-column:span 2}
+  .ongoing small{margin-left:0}
+}
 @container (max-width:1060px){
   main{grid-template-columns:294px minmax(0,1fr);padding:14px;gap:14px}
   aside{padding:15px 10px}
@@ -174,6 +241,24 @@ dialog p{margin:14px 0;color:var(--dim)}
   .panel main{padding-bottom:calc(20px + env(safe-area-inset-bottom))}
   .chart{touch-action:none}
   .member{padding:10px 8px}.meta{gap:10px}
+}
+@container (max-width:510px){
+  nav .ic{display:none}
+  .brand .logo{display:none}
+  .report{padding:10px;gap:10px}
+  .report-stats small{font-size:12px}
+  .calendar button[data-shift=now]{flex-basis:100%}
+}
+@container (max-width:390px){
+  header{flex-wrap:wrap;justify-content:center}
+  .brand{flex:0 0 auto}
+  nav button{padding:7px 8px;font-size:13px}
+}
+@container (max-width:355px){
+  nav{width:100%}
+  nav button{flex:1}
+  .report-stats strong{font-size:16px}
+  .report-stats>div{padding:10px 7px}
 }
 @container (max-width:320px){
   .brand .logo, .actions .ic{display:none}

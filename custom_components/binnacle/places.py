@@ -74,12 +74,17 @@ def visit_days(point, visits):
 def describe_trip(trip, places, visits, hidden_names):
     """Re-evaluate previously unnamed stops against today's saved places at read time."""
     samples = trip.pop("_points", {})
+    trip.pop("origin_since", None)
+    trip.pop("origin_baseline", None)
     for field in ("origin", "destination"):
         hint = trip.pop(field + "_hint", None)
         point = unnamed(trip.get(field))
         if point is None:
             if trip.get(field) in hidden_names:
                 trip[field] = "Private place"
+            elif trip.get(field) and field in samples and None not in samples[field]:
+                if current := resolve(Position(*samples[field]), places):
+                    trip[field] = current.name
             continue
         if field in samples and None not in samples[field]:
             point = Position(*samples[field])

@@ -105,6 +105,38 @@ class Store:
             for row in rows
         ]
 
+    async def summary_rows(self, member, start, end):
+        """Include both neighbouring journeys for stays that cross the range."""
+        async with self.lock:
+            return await self.db.execute_fetchall(
+                """SELECT t.summary, a.lat, a.lon, b.lat, b.lon FROM trips t
+                   LEFT JOIN points a ON a.trip=t.id AND a.t=t.start
+                   LEFT JOIN points b ON b.trip=t.id AND b.t=t.ended
+                   WHERE t.member=:member AND t.start BETWEEN
+                     coalesce((SELECT max(start) FROM trips
+                               WHERE member=:member AND start<:start), :start)
+                     AND coalesce((SELECT min(start) FROM trips
+                                   WHERE member=:member AND start>=:end), :end)
+                   ORDER BY t.start""",
+                {"member": member, "start": start, "end": end},
+            )
+
+    async def travel_totals(self, member, week, day, tomorrow):
+        """One indexed query for the four optional native sensors."""
+        async with self.lock:
+            [row] = await self.db.execute_fetchall(
+                """SELECT count(*), coalesce(sum(json_extract(summary, '$.distance')), 0),
+                          count(*) FILTER (WHERE start>=:day),
+                          coalesce(sum(json_extract(summary, '$.distance'))
+                                   FILTER (WHERE start>=:day), 0)
+                   FROM trips WHERE member=:member AND ended IS NOT NULL
+                   AND start>=:week AND start<:tomorrow""",
+                {"member": member, "week": week, "day": day, "tomorrow": tomorrow},
+            )
+        return dict(
+            zip(("trips_week", "distance_week", "trips_today", "distance_today"), row, strict=True)
+        )
+
     async def route(self, member, trip_id, after=0, limit=2000):
         """Page by timestamp so even long trips have bounded message sizes."""
         async with self.lock:
@@ -120,6 +152,16 @@ class Store:
         """Remove a saved journey and its points atomically. Never remove an active trip."""
         async with self.lock:
             try:
+                # Old trips lack an explicit stay start. Break the inferred link
+                # on the next journey so removal cannot invent a longer visit.
+                await self.db.execute(
+                    """UPDATE trips SET summary=json_set(summary,'$.origin_since',0)
+                       WHERE id=(SELECT n.id FROM trips n JOIN trips d ON n.member=d.member
+                         WHERE d.id=? AND d.member=? AND d.ended IS NOT NULL AND n.start>d.start
+                         ORDER BY n.start LIMIT 1)
+                       AND json_extract(summary,'$.origin_since') IS NULL""",
+                    (trip_id, member),
+                )
                 async with self.db.execute(
                     "DELETE FROM trips WHERE member=? AND id=? AND ended IS NOT NULL",
                     (member, trip_id),

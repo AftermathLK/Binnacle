@@ -15,6 +15,7 @@ from homeassistant.helpers.event import (
     async_track_state_report_event,
     async_track_time_interval,
 )
+from homeassistant.util import dt as dt_util
 
 from .const import ACTIONS, AUXILIARY, DEFAULTS, DOMAIN
 from .engine import Change, Fix, Place, Position, Track, movement, resolve
@@ -30,6 +31,7 @@ from .places import (
     visit_days,
 )
 from .storage import Store
+from .summary import calendar_period, summarize
 
 SIGNAL = "binnacle_update"
 
@@ -99,6 +101,8 @@ class Household:
             hass, self.maps.get("geocoder"), self.address_ready, self.maps.get("venues", False)
         )
         self.days = {}
+        self.totals = {}
+        self.calendar_day = None
         self.history_versions = dict.fromkeys(self.members, 0)
         self.actions = {}
 
@@ -169,6 +173,7 @@ class Household:
                     await self.refresh_days(key)
                     if expired:
                         self.history_versions[key] += 1
+                        await self.refresh_totals(key)
                     self.notify(key)
 
     async def _state(self, event):
@@ -253,11 +258,35 @@ class Household:
             visits = await self.recent_visits(key, places) if trips else []
             return [describe_trip(trip, places, visits, hidden_names) for trip in trips]
 
+    async def period_summary(self, key, period, can_read, offset=0):
+        """Take a consistent read, then compute larger ranges off the HA event loop."""
+        async with self.lock:
+            if self.closed:
+                return None
+            places, hidden = self.visible_places(can_read)
+            rows = await self.store.summary_rows(key, period.start, period.end)
+            track = deepcopy(self.tracks[key])
+            fresh = (
+                usable(self.hass.states.get(key))
+                and track.last is not None
+                and time() - track.last.t <= self.settings["gap"]
+            )
+        return await self.hass.async_add_executor_job(
+            summarize, rows, period, places, hidden, track, fresh, offset
+        )
+
+    async def refresh_totals(self, key, now=None):
+        now = now or dt_util.now()
+        day = calendar_period(now, "day")
+        week = calendar_period(now, "week")
+        self.totals[key] = await self.store.travel_totals(key, week.start, day.start, day.end)
+
     async def delete_trip(self, key, trip_id):
         async with self.lock:
             if self.closed or not await self.store.delete_trip(key, trip_id):
                 return False
             self.history_versions[key] += 1
+            await self.refresh_totals(key)
             await self.refresh_days(key)
             self.notify(key)
             return True
@@ -297,6 +326,7 @@ class Household:
             await self.refresh_days(key)
         if delta.trip and delta.trip.reason:
             self.history_versions[key] += 1
+            await self.refresh_totals(key)
         for event, fields in delta.events:
             self.hass.bus.async_fire(f"{DOMAIN}_{event}", {"member": key, **fields})
         self.notify(key)
@@ -334,6 +364,12 @@ class Household:
         async with self.lock:
             if self.closed:
                 return
+            now = dt_util.now()
+            day = (now.date(), str(now.tzinfo))
+            if self.calendar_day != day:
+                for key in self.tracks:
+                    await self.refresh_totals(key, now)
+                self.calendar_day = day
             for key, current in self.tracks.items():
                 if current.trip and time() - current.last.t > self.settings["gap"]:
                     track = deepcopy(current)
@@ -408,6 +444,9 @@ class Household:
             movement=None if stale else movement(track.speed, aux["activity"]),
             trip=track.trip.summary() if track.trip else None,
         )
+        if result["trip"]:
+            result["trip"].pop("origin_since", None)
+            result["trip"].pop("origin_baseline", None)
         return result
 
     def snapshot(self, can_read, can_control, is_admin=False):
@@ -435,6 +474,7 @@ class Household:
             )
         maps = {k: self.maps[k] for k in ("tiles", "url", "credit") if k in self.maps}
         return {
+            "today": self.calendar_day[0].isoformat() if self.calendar_day else None,
             "members": members,
             "places": [asdict(p) for p in places] if members else [],
             "maps": maps,

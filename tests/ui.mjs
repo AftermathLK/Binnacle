@@ -10,7 +10,9 @@ const server = createServer(async (req, res) => {
     res.end(
       '<meta name="viewport" content="width=device-width"><style>body{margin:0;height:100dvh}</style><binnacle-panel></binnacle-panel><script type="module" src="/binnacle.js"></script>',
     );
-  } else if (["/binnacle.js", "/style.js", "/map.js", "/export.js"].includes(req.url)) {
+  } else if (
+    ["/binnacle.js", "/style.js", "/map.js", "/export.js", "/summary.js"].includes(req.url)
+  ) {
     res.setHeader("Content-Type", "application/javascript");
     res.end(
       await readFile(new URL("../custom_components/binnacle/www" + req.url, import.meta.url)),
@@ -268,6 +270,147 @@ async function testPlaces(page) {
   });
 }
 
+async function testSummary(page) {
+  const get = (s) => page.locator(s);
+  await page.setViewportSize({ width: 1240, height: 1040 });
+  await page.evaluate(() => {
+    const panel = document.createElement("binnacle-panel");
+    document.body.replaceChildren(panel);
+    const data = structuredClone(window.fixture);
+    const times = ["07T23:35", "07T14:50", "07T11:40", "06T21:00", "06T12:00"];
+    const trips = [
+      ["Studio", "Home", 24000, 2100],
+      ["Maple Park", "Studio", 15900, 1800],
+      ["Home", "Maple Park", 9800, 1200],
+      ["Studio", "Home", 13900, 1320],
+      ["Home", "Studio", 9300, 900],
+    ].map(([origin, destination, distance, duration], i) => {
+      const start = Date.parse("2026-07-" + times[i] + ":00Z") / 1000;
+      return {
+        origin,
+        destination,
+        distance,
+        duration,
+        start,
+        last: start + duration,
+        maximum: 25,
+        average: distance / duration,
+        reason: "arrival",
+        id: "sample" + i,
+      };
+    });
+    window.reportCalls = [];
+    window.hassMock.themes.darkMode = false;
+    window.hassMock.config.unit_system.length = "mi";
+    window.hassMock.connection = {
+      subscribeMessage: async (cb) => {
+        cb(data);
+        window.refreshSummary = (changes) => {
+          Object.assign(data.members[0], changes);
+          cb(data);
+        };
+        return () => {};
+      },
+    };
+    window.hassMock.callWS = async (msg) => {
+      window.reportCalls.push(msg);
+      if (msg.type === "binnacle/history") {
+        const selected = trips.find((t) => t.id === msg.trip);
+        return msg.trip
+          ? [
+              [selected.start, 40.748, -73.964, 0],
+              [selected.last, 40.745, -73.997, 1],
+            ]
+          : structuredClone(trips.filter((t) => t.start < msg.cursor));
+      }
+      if (msg.type !== "binnacle/summary") throw Error("Wrong command");
+      const empty = msg.period === "day" || msg.member !== "person.maya";
+      const result = {
+        start: msg.start || "2026-07-06",
+        end: msg.end || "2026-07-12",
+        timezone: "America/New_York",
+        previous: "2026-07-05",
+        next: "2026-07-13",
+        today: "2026-07-07",
+        count: 5,
+        average: 72900 / 7320,
+        maximum: 25,
+        distance: 72900,
+        duration: 7320,
+        active: { kind: "stay", name: "Home", duration: 2530 },
+        longest: trips[0],
+        trips,
+        places: [
+          { name: "Home", visits: 2, duration: 80280 },
+          { name: "Studio", visits: 2, duration: 61200 },
+          { name: "Maple Park", visits: 1, duration: 10200 },
+        ],
+      };
+      if (empty)
+        Object.assign(result, {
+          count: 0,
+          trips: [],
+          places: [],
+          distance: 0,
+          average: null,
+          maximum: null,
+          duration: 0,
+          active: null,
+          longest: null,
+        });
+      if (msg.period === "month") result.places[0].name = "<img src=x>";
+      return result;
+    };
+    panel.hass = window.hassMock;
+  });
+  await get('[data-do="summary"]').click();
+  await get(".stay").first().waitFor();
+  assert.equal(await get(".stay").count(), 3);
+  assert.equal(await get(".report-stats strong").first().innerText(), "45.3 mi");
+  assert.match(await get(".ongoing").innerText(), /Excluded from totals/);
+  assert.equal(await get('[data-shift="next"]').isDisabled(), true);
+  await page.screenshot({ path: "summary.png" });
+  await get('[data-shift="previous"]').click();
+  await get('[data-period="day"]').click();
+  await get(".report .empty").filter({ hasText: "No completed activity" }).waitFor();
+  await get('[data-period="month"]').click();
+  await get(".stay").first().waitFor();
+  assert.equal(await get(".report img").count(), 0);
+  await get('[data-period="custom"]').click();
+  await get('input[name="start"]').fill("2026-07-02");
+  await get('[data-do="apply-range"]').click();
+  const calls = await page.evaluate(() => window.reportCalls);
+  assert.equal(calls[0].period, "week");
+  assert.equal(calls[1].date, "2026-07-05");
+  assert.equal(calls.at(-1).start, "2026-07-02");
+  await get('[aria-label="Summary member"]').selectOption("person.theo");
+  await get(".report .empty").filter({ hasText: "No completed activity" }).waitFor();
+  await get('[aria-label="Summary member"]').selectOption("person.maya");
+  await get('[data-period="week"]').click();
+  await page.evaluate(() => {
+    window.hassMock.themes.darkMode = true;
+    window.hassMock.config.unit_system.length = "km";
+    document.querySelector("binnacle-panel").hass = window.hassMock;
+    window.refreshSummary({ history_version: 77 });
+  });
+  await get(".report-stats strong").filter({ hasText: "72.9 km" }).waitFor();
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    assert.ok(await get(".shell").evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+  }
+  await page.waitForTimeout(200);
+  await page.screenshot({ path: "summary-mobile.png" });
+  await get('[data-open="1"]').click();
+  await get(".trip-heading h2").filter({ hasText: "Maple Park → Studio" }).waitFor();
+  await get('[data-do="play"]').waitFor();
+  assert.equal(await page.evaluate(() => window.reportCalls.at(-1).trip), "sample1");
+  await get('[data-do="summary"]').click();
+  await get('[data-open="longest"]').click();
+  await get(".trip-heading h2").filter({ hasText: "Studio → Home" }).waitFor();
+  await get('[data-do="live"]').click();
+  await get(".roster").waitFor();
+}
+
 let browser;
 try {
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, headless: true });
@@ -471,10 +614,11 @@ try {
   await page.evaluate(() => window.emit(window.fixture));
   await testExports(page);
   await testPlaces(page);
+  await testSummary(page);
   assert.deepEqual(errors, []);
   assert.deepEqual(external, []);
   console.log(
-    "Panel, card, map, actions, playback, stop labels, deletion, GPX and GeoJSON downloads, escaping, privacy and offline requests passed.",
+    "Panel, card, map, actions, playback, summaries, stop labels, deletion, GPX and GeoJSON downloads, escaping, privacy and offline requests passed.",
   );
 } finally {
   await browser?.close();

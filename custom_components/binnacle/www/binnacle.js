@@ -1,10 +1,12 @@
 import { downloadTrip } from "./export.js";
 import { Chart, esc } from "./map.js";
+import { Summary } from "./summary.js";
 import { style } from "./style.js";
 
 const colors = ["#087e78", "#7151ba", "#be592c", "#3173ba", "#b54977", "#598133"];
 const paths = {
   fit: "M4 9V4H9 M15 4H20V9 M20 15V20H15 M9 20H4V15 M9 12A3 3 0 1 0 15 12A3 3 0 1 0 9 12",
+  summary: "M4 20H21 M5 16V11 M12 16V4 M19 16V8",
   trash: "M4 6H20 M9 6V3H15V6 M6 6L7 21H17L18 6 M10 10V17 M14 10V17",
   download: "M12 3V15 M7 10L12 15L17 10 M4 15V20H20V15",
   plus: "M5 12H19 M12 5V19",
@@ -84,9 +86,10 @@ class Binnacle extends HTMLElement {
     this.panel = this.localName === "binnacle-panel";
     this.shadowRoot.innerHTML = `<style>${style}</style><div class="shell ${this.panel ? "panel" : "card"}">
       <header><div class="brand">${this.panel ? "<ha-menu-button></ha-menu-button>" : ""}${logo}<b>Binnacle</b></div>
-      <nav><button data-do="live">${icon("live")}Live</button><button data-do="trips">${icon("trips")}Trips</button></nav>
+      <nav><button data-do="live">${icon("live")}Live</button><button data-do="trips">${icon("trips")}Trips</button><button data-do="summary">${icon("summary")}Summary</button></nav>
       <div class="connection">${icon("lock")} Local</div></header>
       <div class="message" role="status">Connecting to Home Assistant…</div>
+      <div class="report" aria-label="Travel summary" role="region" hidden></div>
       <main hidden><aside></aside><section>
         <div class="mapwrap"><div class="chart" aria-label="Interactive location map"></div><button class="everyone" data-do="everyone" hidden>${icon("back")}Everyone</button></div>
         <article></article>
@@ -95,12 +98,14 @@ class Binnacle extends HTMLElement {
       <div class="toast" role="status" hidden></div>
     </div>`;
     this.el = (selector) => this.shadowRoot.querySelector(selector);
+    this.summary = new Summary(this, { icon, avatar, empty, distance, duration, speed });
     this.chart = new Chart(this.el(".chart"), icon);
     this.shadowRoot.addEventListener("click", (e) => this.click(e.target.closest("button")));
     this.shadowRoot.addEventListener("change", (e) => {
       if (e.target.matches("select")) {
         this.selected = e.target.value;
-        this.loadTrips();
+        if (this.summary.visible) this.summary.load();
+        else this.loadTrips();
       }
     });
     this.shadowRoot.addEventListener("input", (e) => {
@@ -149,6 +154,8 @@ class Binnacle extends HTMLElement {
       (data) => {
         if (this.conn !== conn) return;
         const previous = this.member;
+        const previousDay = this.data?.today;
+        const previousPlaces = this.data?.places;
         this.data = data;
         this.members = (data?.members || []).map((m, i) => ({
           ...m,
@@ -186,6 +193,23 @@ class Binnacle extends HTMLElement {
           this.focus = null;
         }
         if (this.member.paused) this.focus = null;
+        if (this.summary.visible) {
+          const m = this.member;
+          if (
+            first ||
+            JSON.stringify(previousPlaces) !== JSON.stringify(data.places) ||
+            previous?.history_version !== m.history_version ||
+            previousDay !== data.today ||
+            previous?.paused !== m.paused ||
+            previous?.stale !== m.stale ||
+            previous?.trip?.id !== m.trip?.id ||
+            previous?.since !== m.since ||
+            Math.floor((previous?.updated || 0) / 60) !== Math.floor((m.updated || 0) / 60)
+          ) {
+            this.summary.load(false, !first);
+          }
+          return;
+        }
         if (
           this.historyMode &&
           (first || previous?.history_version !== this.member.history_version)
@@ -208,6 +232,7 @@ class Binnacle extends HTMLElement {
     return this.members?.find((m) => m.id === this.selected);
   }
   message(text) {
+    this.summary.hide();
     this.el("main").hidden = true;
     this.el(".message").hidden = false;
     this.el(".message").textContent = text;
@@ -270,7 +295,7 @@ class Binnacle extends HTMLElement {
       }
     }
   }
-  async loadTrips(more = false, preferred = null) {
+  async loadTrips(more = false, preferred = null, before = null) {
     if (!more) {
       this.clearRoute();
       this.trips = [];
@@ -284,12 +309,17 @@ class Binnacle extends HTMLElement {
       const page = await this._hass.callWS({
         type: "binnacle/history",
         member: this.selected,
-        ...(more ? { cursor: this.trips.at(-1).start } : {}),
+        ...(more ? { cursor: this.trips.at(-1).start } : before ? { cursor: before } : {}),
       });
       if (token !== this.generation) return;
       this.trips.push(...page);
       this.hasMore = page.length === 30;
       this.loading = false;
+      if (before && !page.some((t) => t.id === preferred)) {
+        this.toast("This trip is no longer available.");
+        this.summary.load();
+        return;
+      }
       if (!more && page.length) this.selectTrip(page.find((t) => t.id === preferred) || page[0]);
       else this.render();
     } catch {
@@ -307,15 +337,16 @@ class Binnacle extends HTMLElement {
     this.render(true);
   }
 
+  setTab(current) {
+    for (const tab of ["live", "trips", "summary"])
+      this.el(`[data-do="${tab}"]`).setAttribute("aria-pressed", String(tab === current));
+  }
+
   render(reset = false) {
-    if (!this.member) return;
+    if (!this.member || this.summary.visible) return;
     this.el(".message").hidden = true;
     this.el("main").hidden = false;
-    for (const tab of ["live", "trips"])
-      this.el(`[data-do="${tab}"]`).setAttribute(
-        "aria-pressed",
-        String(this.historyMode === (tab === "trips")),
-      );
+    this.setTab(this.historyMode ? "trips" : "live");
     const aside = this.el("aside"),
       scroll = aside.scrollTop;
     const list = this.historyMode ? this.tripList() : this.household();
@@ -575,6 +606,17 @@ class Binnacle extends HTMLElement {
   async click(button) {
     if (!button || !this.member) return;
     const { member, trip, do: op } = button.dataset;
+    if (op === "summary") {
+      this.summary.load();
+      return;
+    }
+    if (this.summary.visible) {
+      if (op !== "live" && op !== "trips") {
+        this.summary.click(button);
+        return;
+      }
+      this.summary.hide();
+    }
     if (member) {
       this.selected = member;
       this.focus = this.member.updated ? member : null;

@@ -3,7 +3,8 @@
 from datetime import UTC, datetime
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
-from homeassistant.const import PERCENTAGE, UnitOfSpeed
+from homeassistant.const import PERCENTAGE, UnitOfLength, UnitOfSpeed
+from homeassistant.util.unit_conversion import DistanceConverter
 
 from .entity import MemberEntity
 
@@ -17,9 +18,45 @@ FIELDS = [
 ]
 
 
+TOTALS = {
+    "distance_today": "Distance today",
+    "distance_week": "Distance this week",
+    "trips_today": "Trips today",
+    "trips_week": "Trips this week",
+}
+
+
 async def async_setup_entry(hass, entry, async_add_entities):
     home = entry.runtime_data
     async_add_entities(MemberSensor(home, key, *field) for key in home.members for field in FIELDS)
+    async_add_entities(
+        TravelSensor(home, key, field, name)
+        for key in home.members
+        for field, name in TOTALS.items()
+    )
+
+
+class TravelSensor(MemberEntity, SensorEntity):
+    """Optional totals from completed trips, refreshed on change and local midnight."""
+
+    _attr_entity_registry_enabled_default = False
+
+    def __init__(self, home, key, field, name):
+        length = field.startswith("distance")
+        super().__init__(home, key, field, name, "map-marker-distance" if length else "routes")
+        if length:
+            self._attr_device_class = SensorDeviceClass.DISTANCE
+            self._attr_native_unit_of_measurement = home.hass.config.units.length_unit
+
+    @property
+    def native_value(self):
+        value = self.home.totals.get(self.key, {}).get(self.field)
+        if value is None or not self.field.startswith("distance"):
+            return value
+        return round(
+            DistanceConverter.convert(value, UnitOfLength.METERS, self.native_unit_of_measurement),
+            2,
+        )
 
 
 class MemberSensor(MemberEntity, SensorEntity):

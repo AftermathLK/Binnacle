@@ -14,10 +14,13 @@ try:
 except ImportError:  # Older Core releases
     import voluptuous as vol
 
+from homeassistant.util import dt as dt_util
+
 from .const import DOMAIN
 from .coordinator import SIGNAL
 from .engine import Position, resolve
 from .places import unnamed
+from .summary import calendar_period
 
 
 @websocket_api.websocket_command({vol.Required("type"): "binnacle/subscribe"})
@@ -70,6 +73,49 @@ async def history(hass, connection, msg):
         data = await home.history(
             key, msg.get("cursor", time() + 1), lambda k: check(k, POLICY_READ)
         )
+    connection.send_result(msg["id"], data)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "binnacle/summary",
+        vol.Required("member"): str,
+        vol.Optional("period", default="week"): vol.In(["day", "week", "month", "custom"]),
+        vol.Optional("date"): str,
+        vol.Optional("start"): str,
+        vol.Optional("end"): str,
+        vol.Optional("offset", default=0): vol.All(int, vol.Range(min=0)),
+    }
+)
+@websocket_api.async_response
+async def summary(hass, connection, msg):
+    """One member's local calendar summary. Apply the same ACL as trip history."""
+    home = hass.data.get(DOMAIN)
+    key = msg["member"]
+
+    def readable(entity_id):
+        return connection.user.permissions.check_entity(entity_id, POLICY_READ)
+
+    if not home or home.closed or not home.visible(key, readable):
+        connection.send_error(msg["id"], "not_allowed", "Member or history unavailable")
+        return
+    try:
+        period = calendar_period(
+            dt_util.now(),
+            msg.get("period", "week"),
+            msg.get("date"),
+            msg.get("start"),
+            msg.get("end"),
+        )
+    except (ValueError, OverflowError):
+        connection.send_error(
+            msg["id"], "invalid_format", "Use valid calendar dates and a range of 1 to 366 days"
+        )
+        return
+    data = await home.period_summary(key, period, readable, msg.get("offset", 0))
+    if data is None or home.closed or not home.visible(key, readable):
+        connection.send_error(msg["id"], "not_allowed", "Member or history unavailable")
+        return
     connection.send_result(msg["id"], data)
 
 

@@ -11,7 +11,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 
 from .const import DOMAIN, VERSION
 from .coordinator import SIGNAL, Household
-from .websocket import delete_trip, history, save_place, subscribe
+from .websocket import delete_trip, history, save_place, subscribe, summary
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR, Platform.BUTTON, Platform.SWITCH]
@@ -25,6 +25,7 @@ async def async_setup(hass, config):
     )
     websocket_api.async_register_command(hass, subscribe)
     websocket_api.async_register_command(hass, history)
+    websocket_api.async_register_command(hass, summary)
     websocket_api.async_register_command(hass, delete_trip)
     websocket_api.async_register_command(hass, save_place)
     return True

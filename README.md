@@ -27,11 +27,22 @@ Copy [custom_components/binnacle](custom_components/binnacle) into your configur
 3. Home Assistant zones are included automatically. Use **Configure → Custom places** to add a location, drag its centre and set a radius. Reopen a place to edit or delete it.
 4. Open **Binnacle** in the sidebar. For a dashboard, use **Edit dashboard → Add card → Binnacle**. Reload the browser or Companion App frontend once if the card picker was already open.
 
-Select a person or map pin to focus, then **Everyone** to zoom back out. Drag to pan, pinch to zoom, or use the map controls. Tap **Trips**, choose a member and select a trip. Press play or drag the timeline to inspect individual samples. Units follow Home Assistant's distance system. Dates and times use the viewing device’s local time.
+Select a person or map pin to focus, then **Everyone** to zoom back out. Drag to pan, pinch to zoom, or use the map controls. Tap **Trips**, choose a member and select a trip. Press play or drag the timeline to inspect individual samples. Units follow Home Assistant's distance system. Trip playback uses your viewing device’s local time. The Summary view follows Home Assistant’s time zone.
 
 ![Trip playback, speed summary and export buttons using simulated locations](docs/trips.png)
 
 *Screenshots use fictional members and simulated GPS samples.*
+
+## Review travel and time at places
+
+Open **Summary** in the sidebar or card, select a member and choose **Day**, **Week**, **Month** or **Range**. Use the arrows to browse earlier periods. A custom range includes both selected dates and can span up to 366 days. Select any trip, including the longest one, to open its route and playback.
+
+![Binnacle weekly travel totals and time at places for a fictional member](docs/summary.png)
+
+- **Travel.** Each saved trip counts once, on its local departure date. Interrupted trips contribute their recorded portion. The distance includes all tracked modes of travel. Average speed is total distance divided by total travel time. The longest trip is the one covering the most distance.
+- **Time at places.** A stay runs from a confirmed arrival or initial location fix to the last stationary fix before departure. Binnacle splits the elapsed time at local midnight, including daylight-saving changes. A stay spanning two days counts once in each daily view and once in a weekly view covering both. Nearby business hints remain unconfirmed.
+- **Coverage.** In-progress activity appears separately through the last fresh report. Pauses and GPS gaps can leave periods without a completed stay. For trips saved before v1.2, Binnacle can only estimate a stay when consecutive arrival and departure labels agree. Deleted and expired trips are excluded. Shorter retention can leave earlier periods incomplete.
+- **Sensors.** For each member, **Distance today**, **Distance this week**, **Trips today** and **Trips this week** are disabled by default. Enable the ones you want on the member’s Binnacle device under **Settings → Devices & services**. They use Home Assistant’s units, refresh when saved trips change and roll over at local midnight. Weeks start on Monday.
 
 ## Label a place
 
@@ -125,7 +136,9 @@ python -m pip install -r requirements-test.txt
 python -m pytest -q
 ```
 
-The tests exercise Core state updates and events, configuration schemas, registration and unload, SQLite rollback and restart, filtering, trip boundaries, place matching, visit counts, deletion and permissions. The browser smoke test uses synthetic data and a temporary loopback server. It checks place and deletion dialogs on mobile and desktop, downloads both export formats, compares all 2,001 samples across pages and checks recovery from an incomplete route. With Node.js, `playwright-core` and a local Chromium executable available, set `CHROMIUM_PATH` and run `node tests/ui.mjs`. It saves preview screenshots in the current directory.
+The authenticated `binnacle/summary` WebSocket command takes `member` and `period` (`day`, `week`, `month` or `custom`). Supply an optional `date` for a calendar period or inclusive `start` and `end` for a custom range. Use `YYYY-MM-DD`. A zero-based `offset` pages through 30 trips at a time. Totals always cover the full range. Distances are in metres, durations in seconds and speeds in metres per second. The command checks the same member and linked-sensor permissions as trip history and returns no route samples.
+
+The tests exercise Core state updates and events, configuration schemas, registration and unload, SQLite rollback and restart, filtering, trip boundaries, place matching, visit counts, deletion, permissions, calendar boundaries and sensor units. The browser smoke test uses synthetic data and a temporary loopback server. It checks summary navigation, place and deletion dialogs on mobile and desktop, downloads both export formats, compares all 2,001 samples across pages and checks recovery from an incomplete route. With Node.js, `playwright-core` and a local Chromium executable available, set `CHROMIUM_PATH` and run `node tests/ui.mjs`. It saves preview screenshots in the current directory.
 
 Report problems in [GitHub Issues](https://github.com/AftermathLK/Binnacle/issues). Remove coordinates, addresses, names and identifiers from any examples before posting.
 

@@ -1,7 +1,7 @@
 """Shared settings. Distances in metres, times in seconds, speeds in m/s."""
 
 DOMAIN = "binnacle"
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 DEFAULTS = {
     "departure": 30,
     "arrival": 120,

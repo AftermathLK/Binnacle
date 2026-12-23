@@ -71,6 +71,10 @@ class Trip:
     origin_hint: str | None = None
     destination_hint: str | None = None
     arrival_accuracy: float = 0
+    # The departure belongs to this specific stationary interval. A missing
+    # timestamp identifies pre-1.2 journeys with no explicit evidence.
+    origin_since: float | None = None
+    origin_baseline: bool = False
 
     def summary(self):
         data = asdict(self)
@@ -113,6 +117,7 @@ class Track:
     resume_after: float = 0
     low: bool = False
     checked_in: float | None = None
+    baseline: bool = False
 
     @classmethod
     def restore(cls, data):
@@ -183,6 +188,7 @@ class Track:
         if not prev:
             self.last = fix
             self._settle(fix, here, fix.t)
+            self.baseline = True
             return delta
 
         elapsed = fix.t - prev.t
@@ -227,7 +233,15 @@ class Track:
         origin = label(self.anchor, self.place)
         route, self.pending = self.pending, []
         start = route[0]
-        self.trip = Trip(uuid4().hex, origin, start.t, start.t)
+        self.trip = Trip(
+            uuid4().hex,
+            origin,
+            start.t,
+            start.t,
+            origin_since=self.since,
+            origin_baseline=self.baseline,
+        )
+        self.baseline = False
         delta.emit(
             "departure",
             place=self.place.name if self.place else "Away",
